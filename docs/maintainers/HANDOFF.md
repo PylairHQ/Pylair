@@ -600,14 +600,18 @@ nothing else actionable for us: MSRV 1.92 is already the pinned toolchain,
 `webkit2gtk` crate 3 still binds the webkit2gtk-4.1 system API (Linux CI
 deps unchanged), the tray `iconAsTemplate` and macOS `dataStoreIdentifier`
 deprecations are APIs the plugin and templates do not use, and nothing in
-the IPC, capabilities, bundler or updater surface changed shape. Train
-order once rc.29 is published on crates.io:
+the IPC, capabilities or updater surface changed shape. The bundler's
+output-tree layout DID change under `bundle/appimage/` (corrective note
+below). Train order once rc.29 is published on crates.io:
 
 1. Regenerate both template `src-tauri/Cargo.lock` files against the
    published rc.29 (they resolve tauri 2.13 fresh), the usual way.
 2. Move the templates' and `examples/learn` `@tauri-apps/*` ranges to
    `~2.13` in the same pins PR — the alignment test keeps them tied to
-   the lockfile minor, so neither side can move without the other.
+   the lockfile minor, so neither side can move without the other. The
+   reference app is a Tauri-pairing surface too: update
+   `examples/reference-app/package.json` and regenerate
+   `examples/reference-app/pnpm-lock.yaml` in that PR.
 3. Regenerate the learning examples' three `src-tauri/Cargo.lock` files
    and the golden scaffold, then the rest of the train as usual.
 4. The rc.29-train `compat.json` entry must carry the Tauri pairing in
@@ -615,6 +619,11 @@ order once rc.29 is published on crates.io:
    both together, see docs/upgrading.md") — that is what makes
    `pylair upgrade --check` report the pair to a user upgrading through
    the release.
+
+Tauri minor upgrades can change bundler output layout — 2.13 leaves
+linuxdeploy's tool AppImages under `bundle/appimage/tools/` — so audit
+installer-selection globs/scans in CI and the acceptance harnesses as
+part of the pairing bump.
 
 Follow-up not yet built: doctor's Versions check reads only the four
 Pylair components (npm client/cli, the crate, pylair) — it cannot see
