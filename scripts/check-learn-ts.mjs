@@ -111,6 +111,7 @@ run("pnpm", ["--filter", "@pylair/cli", "build"], root);
 const packDir = mkdtempSync(join(tmpdir(), "pylair-learn-packs-"));
 const npmCacheDir = mkdtempSync(join(tmpdir(), "pylair-learn-npm-cache-"));
 const tarballs = new Map();
+const tarballInfo = new Map();
 const packuments = new Map();
 for (const pkg of ["client", "cli"]) {
   const out = capture(
@@ -122,6 +123,7 @@ for (const pkg of ["client", "cli"]) {
   const [scope, short] = info.name.split("/");
   const tarballPath = `/${scope}/${short}/-/${short}-${info.version}.tgz`;
   tarballs.set(tarballPath, join(packDir, info.filename));
+  tarballInfo.set(tarballPath, info);
   packuments.set(`/${info.name}`, {
     tarballPath,
     document: {
@@ -184,15 +186,26 @@ try {
     // (replace-registry-host=npmjs). Disable that rewriting and point only
     // the two unpublished Pylair tarball URLs at the shim for exactly the
     // duration of npm ci, then restore the committed bytes. Everything else
-    // keeps using registry.npmjs.org directly. The integrity hashes do not
-    // move.
+    // keeps using registry.npmjs.org directly with its committed integrity.
     const lockPath = join(cwd, "package-lock.json");
     const originalLock = readFileSync(lockPath, "utf8");
-    let rewrittenLock = originalLock;
-    for (const path of tarballs.keys()) {
-      rewrittenLock = rewrittenLock.replaceAll(`https://registry.npmjs.org${path}`, `${registry}${path}`);
+    const lock = JSON.parse(originalLock);
+    for (const entry of Object.values(lock.packages ?? {})) {
+      if (!entry || typeof entry !== "object" || typeof entry.resolved !== "string") continue;
+      for (const [path, info] of tarballInfo) {
+        if (entry.resolved === `https://registry.npmjs.org${path}`) {
+          entry.resolved = `${registry}${path}`;
+          // The compressed bytes npm pack produces are host-specific enough
+          // that a fresh CI pack need not have the committed post-publish
+          // integrity. This pre-publish harness checks installability and
+          // dependency resolution with the artifacts it just built; the real
+          // registry acceptance lane checks the committed integrity after
+          // publication. Keep every non-Pylair integrity byte locked.
+          entry.integrity = info.integrity;
+        }
+      }
     }
-    writeFileSync(lockPath, rewrittenLock);
+    writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
     try {
       // This must be asynchronous: the shim lives in this same Node process,
       // and a synchronous spawn would block the event loop that has to answer
