@@ -610,6 +610,20 @@ order once rc.29 is published on crates.io:
    the lockfile minor, so neither side can move without the other.
 3. Regenerate the learning examples' three `src-tauri/Cargo.lock` files
    and the golden scaffold, then the rest of the train as usual.
+4. The rc.29-train `compat.json` entry must carry the Tauri pairing in
+   its `notes` ("requires Tauri 2.13 and `@tauri-apps/* ~2.13`; upgrade
+   both together, see docs/upgrading.md") — that is what makes
+   `pylair upgrade --check` report the pair to a user upgrading through
+   the release.
+
+Follow-up not yet built: doctor's Versions check reads only the four
+Pylair components (npm client/cli, the crate, pylair) — it cannot see
+`tauri` or `@tauri-apps/*` versions, so it cannot flag a crate-rc.29 /
+Tauri-2.12 skew itself. The crate floor and Tauri's own CLI cover both
+halves with clear errors in the meantime; teaching `versions.ts` to probe
+the Tauri pair (the npm probe is already generic, `probeCrate` would need
+the same treatment) and judge the minor alignment is a deliberate
+follow-up, not part of the rc.29 train.
 
 ## Wrap mode W3 (Gradio and Streamlit adapters), on branch `wrap-w3`
 
