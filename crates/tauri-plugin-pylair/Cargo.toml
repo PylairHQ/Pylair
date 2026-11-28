@@ -34,7 +34,10 @@ async-trait = "0.1"
 dunce = "1"
 # Save As dialog for wrap-mode downloads. gtk3 so Linux reuses the GTK that
 # webkit2gtk already links, instead of needing an xdg-desktop-portal.
-rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+# 0.18 tracks gtk-sys 0.19, the GTK binding tauri 2.13 links — with 0.15
+# (gtk-sys 0.18) cargo's links uniqueness rule makes the plugin impossible
+# to resolve next to tauri 2.13 on any target.
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 # updater feature only (decision 0011).
 tauri-plugin-updater = { version = "2", optional = true }
 ureq = { version = "2", features = ["json"], optional = true }
