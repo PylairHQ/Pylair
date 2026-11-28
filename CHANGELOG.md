@@ -8,6 +8,8 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+## npm-v0.1.0-rc.38 (unreleased)
+
 ### Breaking
 
 - `tauri-plugin-pylair 0.1.0-rc.29` requires Tauri 2.13 (and
@@ -16,6 +18,35 @@ what the GitHub releases page publishes.
   cargo's solver rejects the crate side (rc.29 declares `tauri >= 2.13`),
   and Tauri's CLI rejects an npm/crate minor mismatch at build time. See
   `docs/upgrading.md` for the exact steps.
+
+### Tauri 2.13
+
+- The plugin crate upgrades to Tauri 2.13. `rfd` moves 0.15 to 0.18,
+  which is what makes resolution possible at all: cargo's `links` rule
+  forbids two `gtk-sys` majors in one build, and Tauri 2.13 links
+  `gtk-sys` 0.19 where 2.12 linked 0.18. The plugin's `tauri` dependency
+  floor is now explicit at 2.13 so a half-upgrade fails with a
+  version-selection error naming the requirement instead of the cryptic
+  links conflict. No plugin API changes; MSRV 1.92 already matched the
+  pinned toolchain, and the Linux system dependencies are unchanged
+  (webkit2gtk crate 3 still binds the webkit2gtk-4.1 system API).
+
+### Release verification
+
+- Registry acceptance gains a post-publish learning-examples check: every
+  `examples/learn` step is installed with a plain `npm ci` against the
+  live registry (no shim, no integrity rewriting) and typechecked, so a
+  stale or wrong pin in the committed lockfiles fails the release run
+  rather than a reader's first install. HANDOFF documents the refresh
+  procedure for the rare case a published tarball's integrity differs
+  from the committed one.
+
+### Fixes
+
+- The inspector integration test that asserted stderr/stdout correlation
+  by wall-clock timing windows flaked in CI. It now asserts ordering by
+  the inspector's shared sequence counter (stderr line after the call's
+  start event, before its end), which is exact rather than slack-based.
 
 ## npm-v0.1.0-rc.37 (2026-11-28)
 

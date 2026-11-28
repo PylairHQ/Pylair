@@ -943,7 +943,19 @@ jobs:
         run: |
           DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
           dpkg -x "$DEB" /tmp/approot
-          APPIMAGE=$(find src-tauri/target/release/bundle/appimage -name '*.AppImage' | head -1)
+          PRODUCT=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          APPIMAGES=()
+          while IFS= read -r f; do APPIMAGES+=("$f"); done < <(
+            find src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name "${PRODUCT}_*.AppImage" | sort
+          )
+          if [ "${#APPIMAGES[@]}" -ne 1 ]; then
+            echo "expected exactly one top-level ${PRODUCT}_*.AppImage under src-tauri/target/release/bundle/appimage; got ${#APPIMAGES[@]}" >&2
+            for f in "${APPIMAGES[@]}"; do echo "candidate: $f" >&2; done
+            find src-tauri/target/release/bundle/appimage -maxdepth 2 -print >&2
+            exit 1
+          fi
+          APPIMAGE=${APPIMAGES[0]}
+          echo "selected AppImage: $APPIMAGE"
           cp "$APPIMAGE" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
           for i in 1 2 3; do docker pull ubuntu:22.04 && break || sleep 15; done
           # The GUI variant runs the REAL app under xvfb and makes the call
