@@ -27,6 +27,16 @@ from this file — promote to a milestone or a decision doc first.
   cancel (documented in docs/binaries.md). Assigning sidecar children to a
   Job Object with KILL_ON_JOB_CLOSE closes the gap; POSIX killpg does not
   have it (decision 0014 section 4).
+- Doctor Versions: probe the Tauri pair and flag minor skew. Today
+  `packages/cli/src/versions.ts` reads only the four Pylair components
+  (`@pylair/client`, `@pylair/cli`, `tauri-plugin-pylair`, `pylair`), so it
+  cannot flag an app on crate rc.29 with `@tauri-apps/*` 2.12 (or the
+  reverse); the crate floor and Tauri's own CLI cover it with build-time
+  errors instead. `probeNpm` already takes the package name, but
+  `probeCrate` is hardcoded to `tauri-plugin-pylair` and would need the
+  same treatment, and compat.json release entries would need to carry the
+  expected Tauri minor for the verdict logic to judge the pairing
+  (documented in docs/maintainers/HANDOFF.md, Tauri 2.13 upgrade section).
 - Harden the NSIS update-acceptance scenario c probe: it still waits on the
   fixture's lossy boot-line count, the flake class scenario e already fixed
   by switching to product evidence (boots/*.json / update.state). Scenario c
