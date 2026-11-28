@@ -683,7 +683,18 @@ cover the bundled CPython.
    pin test is the tripwire.
 5. Pack-mode acceptance CI green on that commit.
 6. npm trio under `--tag next`.
-7. Registry acceptance with `source=registry`.
+7. Registry acceptance with `source=registry`. Its `learn examples
+   install (registry)` job runs a plain `npm ci` from each
+   `examples/learn` step's committed lockfile against the live registry
+   and typechecks — the post-publish proof that readers can install
+   every step. The pins PR's committed `@pylair` integrity hashes come
+   from a local pre-publish `npm pack`; npm pack is not guaranteed
+   byte-reproducible across hosts, but the bytes the publish produces
+   normally match (rc.37 did), so the check passes first time. If it
+   ever fails with EINTEGRITY, the fix is a small follow-up PR, not a
+   republish: refresh the five lockfiles' two `@pylair` entries each
+   from `npm view @pylair/client@<ver> dist.integrity` and
+   `npm view @pylair/cli@<ver> dist.integrity`, changing nothing else.
 
 Between a pin-bump commit and the actual publishes, pack-mode acceptance
 is expected red (it resolves the pins from the live registries).
