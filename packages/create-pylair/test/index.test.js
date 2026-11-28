@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,50 @@ test("scaffolds a complete app skeleton", () => {
   assert.match(caps, /core:event:deny-emit"/);
   assert.match(caps, /core:event:deny-emit-to"/);
   rmSync(dir, { recursive: true });
+});
+
+test("Tauri npm ranges stay on the locked crate minor in templates and learning examples", () => {
+  function assertTauriRanges(label, pkg, lock) {
+    const tauri = lock.match(/name = "tauri"\nversion = "([^"]+)"/);
+    assert.ok(tauri, `${label} Cargo.lock does not resolve the tauri crate`);
+    const [major, minor] = tauri[1].split(".");
+    const seen = [];
+    for (const section of ["dependencies", "devDependencies"]) {
+      for (const [name, range] of Object.entries(pkg[section] ?? {})) {
+        if (!name.startsWith("@tauri-apps/")) continue;
+        seen.push(name);
+        const pin = range.match(/^~?(\d+)\.(\d+)\.\d+$/);
+        assert.ok(
+          pin,
+          `${label} ${name} range "${range}" must be exact or ~-pinned so npm cannot cross a Tauri minor`,
+        );
+        assert.equal(
+          `${pin[1]}.${pin[2]}`,
+          `${major}.${minor}`,
+          `${label} ${name} range "${range}" leaves the tauri crate minor ${major}.${minor}`,
+        );
+      }
+    }
+    assert.ok(seen.length > 0, `${label} has no @tauri-apps npm packages to pin`);
+  }
+
+  for (const template of ["default", "wrap"]) {
+    const pkg = JSON.parse(
+      readFileSync(new URL(`../templates/${template}/package.json.tmpl`, import.meta.url), "utf8"),
+    );
+    const lock = readFileSync(
+      new URL(`../templates/${template}/src-tauri/Cargo.lock`, import.meta.url),
+      "utf8",
+    );
+    assertTauriRanges(`template ${template}`, pkg, lock);
+  }
+
+  const examples = fileURLToPath(new URL("../../../examples/learn", import.meta.url));
+  for (const step of readdirSync(examples).filter((name) => /^\d\d-/.test(name)).sort()) {
+    const pkg = JSON.parse(readFileSync(join(examples, step, "package.json"), "utf8"));
+    const lock = readFileSync(join(examples, step, "src-tauri", "Cargo.lock"), "utf8");
+    assertTauriRanges(`examples/learn/${step}`, pkg, lock);
+  }
 });
 
 test("--local wires all three deps at the checkout", () => {

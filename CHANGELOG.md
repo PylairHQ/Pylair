@@ -8,7 +8,7 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
-## npm-v0.1.0-rc.37 (unreleased)
+## npm-v0.1.0-rc.37 (2026-11-28)
 
 ### Learning path
 
@@ -32,6 +32,9 @@ what the GitHub releases page publishes.
 - Snapshot bookkeeping writes now use the same bounded Windows atomic-replace
   retry as the `current` pointer, so transient scanner or indexer denials do
   not fail a model download.
+- Fresh scaffolds and the learning examples pin Tauri's npm packages to the
+  2.12 line to match the locked crate; Tauri 2.13 support comes with a crate
+  update.
 
 ## npm-v0.1.0-rc.36 (2026-11-28)
 
