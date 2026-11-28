@@ -45,13 +45,30 @@ kill -0 "$XVFB_PID" 2>/dev/null || { echo "FATAL: Xvfb :99 failed to start"; exi
 # AppImage extract timings for the PR body — each launch pays a
 # re-extract under APPIMAGE_EXTRACT_AND_RUN=1. Bounded: a stuck
 # extractor must not stall the run.
-APPIMAGE=$(find /work/htdocs/installable/v1.0.0 -name '*.AppImage' | head -1)
-if [ -n "$APPIMAGE" ]; then
-  echo "── v1 AppImage extract timing"
-  timeout 120 /usr/bin/time -v "$APPIMAGE" --appimage-extract >/dev/null 2>/work/extract-time.txt || \
-    { time timeout 120 "$APPIMAGE" --appimage-extract >/dev/null; } 2>>/work/extract-time.txt
-  rm -rf squashfs-root
-fi
+select_appimage() {
+  local dir=$1 f base selected="" count=0
+  for f in "$dir"/*.AppImage; do
+    [ -f "$f" ] || continue
+    base=${f##*/}
+    case "$base" in linuxdeploy*) continue;; esac
+    count=$((count + 1))
+    selected=$f
+  done
+  if [ "$count" -ne 1 ]; then
+    echo "FATAL: expected exactly one app AppImage under $dir; got $count" >&2
+    for f in "$dir"/*.AppImage; do
+      [ -e "$f" ] && echo "  $f" >&2
+    done
+    return 2
+  fi
+  printf '%s\n' "$selected"
+}
+
+APPIMAGE=$(select_appimage /work/htdocs/installable/v1.0.0)
+echo "── v1 AppImage extract timing"
+timeout 120 /usr/bin/time -v "$APPIMAGE" --appimage-extract >/dev/null 2>/work/extract-time.txt || \
+  { time timeout 120 "$APPIMAGE" --appimage-extract >/dev/null; } 2>>/work/extract-time.txt
+rm -rf squashfs-root
 
 export WORK=/work HTDOCS=/work/htdocs
 exec bash "${SCRIPTS:-/scripts}/update-acceptance/scenarios-posix.sh" "$@"

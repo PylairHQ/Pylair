@@ -113,11 +113,38 @@ state_seq() { # update.state transitions, consecutive-dup collapsed
 
 set_offer() { cp "$HTDOCS/releases/$1/latest.json" "$HTDOCS/latest/latest.json"; say "offer <- $1"; }
 
+select_appimage() {
+  local dir=$1 f base selected="" count=0
+  for f in "$dir"/*.AppImage; do
+    [ -f "$f" ] || continue
+    base=${f##*/}
+    case "$base" in linuxdeploy*) continue;; esac
+    count=$((count + 1))
+    selected=$f
+  done
+  if [ "$count" -ne 1 ]; then
+    echo "expected exactly one app AppImage under $dir; got $count" >&2
+    for f in "$dir"/*.AppImage; do
+      [ -e "$f" ] && echo "  $f" >&2
+    done
+    return 1
+  fi
+  printf '%s\n' "$selected"
+}
+
 install_tag() { # install_tag <tag> — replace the install with this version
   local s=$SECONDS
   case "$OS" in
     linux)
-      cp "$HTDOCS/installable/$1/"*.AppImage "$WORK/app/app.AppImage"
+      local src
+      src=$(select_appimage "$HTDOCS/installable/$1") || {
+        fail "install $1: no unique app AppImage"
+        return 1
+      }
+      cp "$src" "$WORK/app/app.AppImage" || {
+        fail "install $1: copy $src failed"
+        return 1
+      }
       chmod +x "$WORK/app/app.AppImage";;
     darwin)
       rm -rf "$WORK/app"/*.app
