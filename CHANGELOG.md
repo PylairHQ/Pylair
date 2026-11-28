@@ -8,6 +8,15 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Breaking
+
+- `tauri-plugin-pylair 0.1.0-rc.29` requires Tauri 2.13 (and
+  `@tauri-apps/* ~2.13`). Upgrade both together; `pylair upgrade --check`
+  reports the pair. Bumping only one half fails fast with a clear error:
+  cargo's solver rejects the crate side (rc.29 declares `tauri >= 2.13`),
+  and Tauri's CLI rejects an npm/crate minor mismatch at build time. See
+  `docs/upgrading.md` for the exact steps.
+
 ## npm-v0.1.0-rc.37 (2026-11-28)
 
 ### Learning path
@@ -736,8 +745,7 @@ Crate `0.1.0-rc.21`, `pylair 0.1.0rc13` on PyPI, npm `0.1.0-rc.27`.
 
 New projects pin `tauri-plugin-pylair = "=0.1.0-rc.21"` and
 `pylair==0.1.0rc13`. Design: `docs/decisions/0008-warm-workers.md`,
-`docs/performance.md`. PRs: #136, #137, #138, #139, #140, #141, #143,
-#144, #145, #146.
+`docs/performance.md`. PRs: #136, #137, #138, #139, #140, #141, #143, #144, #145, #146.
 
 ## npm-v0.1.0-rc.26 (2026-11-22)
 

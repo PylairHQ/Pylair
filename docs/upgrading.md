@@ -95,6 +95,34 @@ Starting from an app scaffolded at rc.28 (npm `0.1.0-rc.28`, crate
    click through the app: versions are a contract check, not a behavior
    proof.
 
+## rc.28 → rc.29: Tauri 2.13 comes along
+
+Crate `0.1.0-rc.29` is built against Tauri 2.13 and **requires** it — the
+crate links the same GTK binding Tauri does, and the two only agree from
+Tauri 2.13 on (`gtk-sys` 0.19). Upgrade both halves together, in this
+order:
+
+1. `src-tauri/Cargo.toml`: bump `tauri-plugin-pylair` to `=0.1.0-rc.29`
+   **and** `tauri` to `"2.13"` — the same edit session, never one without
+   the other.
+2. `package.json`: set `@tauri-apps/api` and `@tauri-apps/cli` to
+   `~2.13`. Tauri's installer refuses an npm package a minor ahead of or
+   behind the crate, so these must move with it.
+3. Re-resolve and reinstall: `cargo update -p tauri` in `src-tauri`,
+   then `npm install`.
+4. `npx pylair doctor` — Versions should read *a compatible set* — then
+   `npx pylair dev` and click through the app.
+
+Bumping only one half fails fast, and the error is the point:
+
+- **crate rc.29 with Tauri 2.12:** cargo's solver rejects it — rc.29
+  declares `tauri >= 2.13`, so you get a version-selection error naming
+  that requirement instead of the cryptic ``links = "gtk-3"`` conflict
+  the two GTK bindings otherwise produce;
+- **`@tauri-apps/*` 2.12 against the 2.13 crate** (or the reverse):
+  Tauri's own CLI aborts the build, naming both versions in the
+  mismatch.
+
 ## What the manifest is (for maintainers)
 
 `packages/cli/src/compat.json` — one JSON file, vendored byte-identical

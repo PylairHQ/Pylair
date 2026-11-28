@@ -582,6 +582,49 @@ below was skipped for rc.20 only.
   3. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.37`.
 
+## Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
+
+Tauri 2.13 (crate, `@tauri-apps/api` and `@tauri-apps/cli` all released
+2026-11-28) cannot be adopted by editing pins in one pass, because of a
+crate-level conflict: `tauri-plugin-pylair` depends on `rfd` for the
+wrap-mode Save As dialog, and rfd 0.15 pulls `gtk-sys` 0.18 while tauri
+2.13 pulls `gtk-sys` 0.19. Cargo's `links` uniqueness rule (one crate per
+native library) makes the two unresolvable next to each other on every
+target — so the PUBLISHED rc.28 crate cannot coexist with tauri 2.13 at
+all, and neither template `Cargo.lock` can be regenerated against 2.13
+until a crate with the fix is published. The fix landed on `main` ahead
+of the train: rfd 0.18 (gtk-sys 0.19, same `gtk3` feature, unchanged
+dialog API) plus the workspace `Cargo.lock` at tauri 2.13, proving the
+plugin compiles and tests green against it. The 2.13 release notes hold
+nothing else actionable for us: MSRV 1.92 is already the pinned toolchain,
+`webkit2gtk` crate 3 still binds the webkit2gtk-4.1 system API (Linux CI
+deps unchanged), the tray `iconAsTemplate` and macOS `dataStoreIdentifier`
+deprecations are APIs the plugin and templates do not use, and nothing in
+the IPC, capabilities, bundler or updater surface changed shape. Train
+order once rc.29 is published on crates.io:
+
+1. Regenerate both template `src-tauri/Cargo.lock` files against the
+   published rc.29 (they resolve tauri 2.13 fresh), the usual way.
+2. Move the templates' and `examples/learn` `@tauri-apps/*` ranges to
+   `~2.13` in the same pins PR — the alignment test keeps them tied to
+   the lockfile minor, so neither side can move without the other.
+3. Regenerate the learning examples' three `src-tauri/Cargo.lock` files
+   and the golden scaffold, then the rest of the train as usual.
+4. The rc.29-train `compat.json` entry must carry the Tauri pairing in
+   its `notes` ("requires Tauri 2.13 and `@tauri-apps/* ~2.13`; upgrade
+   both together, see docs/upgrading.md") — that is what makes
+   `pylair upgrade --check` report the pair to a user upgrading through
+   the release.
+
+Follow-up not yet built: doctor's Versions check reads only the four
+Pylair components (npm client/cli, the crate, pylair) — it cannot see
+`tauri` or `@tauri-apps/*` versions, so it cannot flag a crate-rc.29 /
+Tauri-2.12 skew itself. The crate floor and Tauri's own CLI cover both
+halves with clear errors in the meantime; teaching `versions.ts` to probe
+the Tauri pair (the npm probe is already generic, `probeCrate` would need
+the same treatment) and judge the minor alignment is a deliberate
+follow-up, not part of the rc.29 train.
+
 ## Wrap mode W3 (Gradio and Streamlit adapters), on branch `wrap-w3`
 
 W3 adds the framework adapters on top of the W1 launcher. Still no
