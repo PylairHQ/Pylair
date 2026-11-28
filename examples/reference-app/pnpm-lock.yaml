@@ -12,7 +12,7 @@ importers:
         specifier: file:../../packages/client
         version: file:../../packages/client
       '@tauri-apps/api':
-        specifier: ^2.13.0
+        specifier: ~2.13
         version: 2.13.0
       react:
         specifier: ^19
@@ -25,7 +25,7 @@ importers:
         specifier: file:../../packages/cli
         version: file:../../packages/cli
       '@tauri-apps/cli':
-        specifier: ^2.13.0
+        specifier: ~2.13
         version: 2.13.0
       '@types/react':
         specifier: ^19

@@ -10,13 +10,13 @@
   },
   "dependencies": {
     "@pylair/client": "file:../../packages/client",
-    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/api": "~2.13",
     "react": "^19",
     "react-dom": "^19"
   },
   "devDependencies": {
     "@pylair/cli": "file:../../packages/cli",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "~2.13",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
