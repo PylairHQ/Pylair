@@ -955,6 +955,30 @@ jobs:
             fi
           fi
 
+  # Post-publish proof for the learning-path examples: a plain `npm ci`
+  # from the committed lockfiles against the LIVE registry — no shim, no
+  # rewriting, exactly what a reader runs — then uv sync, codegen and a
+  # strict tsc pass per step. The pre-publish CI lane (check-learn-ts)
+  # installs through a shim because the pinned versions do not exist yet;
+  # this job is what catches a stale or wrong committed @pylair integrity
+  # hash (npm pack is not byte-reproducible across hosts) after the real
+  # publish, so it fails here instead of in a reader's terminal. Registry
+  # mode only: in pack mode the pinned versions are not published by
+  # definition. One ubuntu leg is enough — the lockfile and the tarball
+  # integrity it pins are platform-independent.
+  learn-examples:
+    name: learn examples install (registry)
+    if: github.event_name == 'workflow_dispatch' && inputs.source == 'registry'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: node scripts/check-learn-registry.mjs
+
   # Wrap mode from the shipped artifacts: ci.yml's wrap-acceptance gives
   # this proof for a checkout (--local); this job gives it for what users
   # get: `create-pylair --mode wrap` from the packed tarball or registry
