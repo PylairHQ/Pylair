@@ -8,7 +8,7 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
-## npm-v0.1.0-rc.38 (unreleased)
+## npm-v0.1.0-rc.38 (2026-11-28)
 
 ### Breaking
 

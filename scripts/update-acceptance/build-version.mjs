@@ -89,38 +89,6 @@ function run(cmd, argv, opts = {}) {
   execSync(line, { stdio: "inherit", cwd: appDir, ...opts });
 }
 
-function alignLocalTauriPairing() {
-  const srcTauri = join(appDir, "src-tauri");
-  const cargoTomlPath = join(srcTauri, "Cargo.toml");
-  const cargoToml = readFileSync(cargoTomlPath, "utf-8");
-  if (!/^tauri-plugin-pylair\s*=\s*\{[^}\n]*\bpath\s*=/m.test(cargoToml)) return;
-
-  run("cargo", ["update", "-p", "tauri"], { cwd: srcTauri });
-  const lock = readFileSync(join(srcTauri, "Cargo.lock"), "utf-8");
-  const resolved = lock.match(/\[\[package\]\]\s+name = "tauri"\s+version = "(\d+)\.(\d+)(?:\.\d+)?"/);
-  if (!resolved) throw new Error(`no tauri package version in ${join(srcTauri, "Cargo.lock")}`);
-  const range = `~${resolved[1]}.${resolved[2]}`;
-
-  const pkgPath = join(appDir, "package.json");
-  const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
-  let changed = false;
-  for (const [section, name] of [
-    ["dependencies", "@tauri-apps/api"],
-    ["devDependencies", "@tauri-apps/cli"],
-  ]) {
-    if (!pkg[section]?.[name]) throw new Error(`${pkgPath}: missing ${section}.${name}`);
-    if (pkg[section][name] !== range) {
-      pkg[section][name] = range;
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-  run("pnpm", ["install", "--no-frozen-lockfile"]);
-}
-
-alignLocalTauriPairing();
-
 const t0 = Date.now();
 
 // 1. conf + Cargo.toml (patch-conf owns the https assertion + the

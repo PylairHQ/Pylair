@@ -10,14 +10,14 @@
     "pylair": "pylair"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.12.4",
+    "@tauri-apps/api": "~2.13",
     "react": "^19",
     "react-dom": "^19",
-    "@pylair/client": "0.1.0-rc.37"
+    "@pylair/client": "0.1.0-rc.38"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "~2.12.6",
-    "@pylair/cli": "0.1.0-rc.37",
+    "@tauri-apps/cli": "~2.13",
+    "@pylair/cli": "0.1.0-rc.38",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",

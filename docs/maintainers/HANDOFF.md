@@ -582,6 +582,26 @@ below was skipped for rc.20 only.
   3. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.37`.
 
+  The rc.38 train is the Tauri 2.13 pins train. PR 223 was the crate-only
+  bump: it moved `crates/tauri-plugin-pylair` to `0.1.0-rc.29`, fixed the
+  rfd/GTK conflict, moved the reference app to the 2.13 npm pair, hardened
+  the AppImage selectors for the bundler's new `tools/` layout, and was
+  published on crates.io without an npm or PyPI publish. This pins PR now
+  moves every scaffold-facing surface to that pair in one pass: npm trio
+  `0.1.0-rc.38`, crate pin `=0.1.0-rc.29`, pylair unchanged at
+  `0.1.0rc22`, both templates and all five learning examples at
+  `@tauri-apps/* ~2.13`, both template Cargo.locks and all five example
+  Cargo.locks regenerated against published crate rc.29, the learning
+  package-locks regenerated, and the default golden regenerated. The
+  temporary update-acceptance pairing glue from PR 223 is removed because
+  the templates themselves now resolve Tauri 2.13. Remaining order:
+
+  1. pack-mode acceptance green on this commit (crate rc.29 and pylair
+     rc.22 are already live);
+  2. the npm trio under `--tag next`;
+  3. registry acceptance with `source=registry` and
+     `expect_version 0.1.0-rc.38`.
+
 ## Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
 
 Tauri 2.13 (crate, `@tauri-apps/api` and `@tauri-apps/cli` all released
@@ -612,7 +632,7 @@ below). Train order once rc.29 is published on crates.io:
    reference app is a Tauri-pairing surface too: update
    `examples/reference-app/package.json` and regenerate
    `examples/reference-app/pnpm-lock.yaml` in that PR.
-3. Regenerate the learning examples' three `src-tauri/Cargo.lock` files
+3. Regenerate the learning examples' five `src-tauri/Cargo.lock` files
    and the golden scaffold, then the rest of the train as usual.
 4. The rc.29-train `compat.json` entry must carry the Tauri pairing in
    its `notes` ("requires Tauri 2.13 and `@tauri-apps/* ~2.13`; upgrade
@@ -623,12 +643,7 @@ below). Train order once rc.29 is published on crates.io:
 Tauri minor upgrades can change bundler output layout — 2.13 leaves
 linuxdeploy's tool AppImages under `bundle/appimage/tools/` — so audit
 installer-selection globs/scans in CI and the acceptance harnesses as
-part of the pairing bump. During the crate-first window the template npm
-ranges still point at the previous Tauri minor;
-`scripts/update-acceptance/build-version.mjs` realigns the scaffolded
-local app's `@tauri-apps/api`/`@tauri-apps/cli` ranges to the minor Cargo
-resolves before building updater variants. That is harness-only glue, not
-a template-pin change.
+part of the pairing bump.
 
 Follow-up not yet built: doctor's Versions check reads only the four
 Pylair components (npm client/cli, the crate, pylair) — it cannot see

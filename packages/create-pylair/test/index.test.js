@@ -107,7 +107,7 @@ test("Tauri npm ranges stay on the locked crate minor in templates and learning 
       for (const [name, range] of Object.entries(pkg[section] ?? {})) {
         if (!name.startsWith("@tauri-apps/")) continue;
         seen.push(name);
-        const pin = range.match(/^~?(\d+)\.(\d+)\.\d+$/);
+        const pin = range.match(/^~?(\d+)\.(\d+)(?:\.\d+)?$/);
         assert.ok(
           pin,
           `${label} ${name} range "${range}" must be exact or ~-pinned so npm cannot cross a Tauri minor`,
