@@ -324,34 +324,66 @@ async fn lifecycle_spawn_exit_restart_and_stderr_end_to_end() {
     );
 
     // A failing call: the record carries code+message and the optional
-    // detail fields; its stderr line lands inside the call's window.
+    // detail fields; its stderr line sorts inside the call's era.
     let e = handle
         .call("err", json!({}), Some("main".into()), Some(false))
         .await
         .unwrap_err();
     assert_eq!(e.code, -32602);
+    // Ordering, never wall-clock windows: records, timeline entries and
+    // stderr lines share one sequence counter (docs/inspector.md), so a
+    // line's seq proves correlation without comparing two clock domains
+    // across pipe latency. The stderr drain is its own task, so wait
+    // for the line to be tapped before ordering any later work — once
+    // tapped, its seq is fixed and the comparison is exact. No clocks,
+    // no sleeps: yield until the drain catches up or the deadline trips.
+    let tap_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let line_seq = loop {
+        let snap = handle.inspect().snapshot();
+        if let Some(l) = snap["stderr"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["line"].as_str().unwrap().contains("about to fail"))
+        {
+            break l["seq"].as_u64().unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < tap_deadline,
+            "the call's stderr line was never tapped"
+        );
+        tokio::task::yield_now().await;
+    };
+    // A strictly later call: its start seq is assigned after err's end
+    // (the test awaited err), so it bounds err's era from above. The
+    // line was already tapped before echo was even issued, so
+    // line_seq < echo_seq is exact, not racy.
+    handle
+        .call("echo", json!(1), Some("main".into()), Some(false))
+        .await
+        .unwrap();
     let snap = handle.inspect().snapshot();
-    let rec = snap["records"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["function"] == "err")
-        .cloned()
-        .expect("err call recorded");
+    let find_rec = |f: &str| {
+        snap["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["function"] == f)
+            .unwrap_or_else(|| panic!("{f} call recorded"))
+            .clone()
+    };
+    let rec = find_rec("err");
     assert_eq!(rec["outcome"]["kind"], "error");
     assert_eq!(rec["outcome"]["message"], "bad input");
     assert_eq!(rec["outcome"]["traceback"], "tb here");
     assert_eq!(rec["outcome"]["suggestions"][0], "fix it");
     assert_eq!(rec["outcome"]["errors"][0]["path"], "x");
-    let start = rec["start_unix_ms"].as_u64().unwrap();
-    let end = start + rec["latency_ms"].as_u64().unwrap();
+    let err_seq = rec["seq"].as_u64().unwrap();
+    let echo_seq = find_rec("echo")["seq"].as_u64().unwrap();
     assert!(
-        snap["stderr"].as_array().unwrap().iter().any(|l| {
-            l["line"].as_str().unwrap().contains("about to fail")
-                && l["at_unix_ms"].as_u64().unwrap() >= start
-                && l["at_unix_ms"].as_u64().unwrap() <= end + 250 // pipe latency slack
-        }),
-        "the call's stderr line lands inside its time window"
+        err_seq < line_seq && line_seq < echo_seq,
+        "the call's stderr line sorts after its start and before the next \
+         call's start: err seq {err_seq} < line seq {line_seq} < echo seq {echo_seq}"
     );
 
     // Crash the runtime: exit + restart + the next generation's spawn.
