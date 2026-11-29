@@ -8,6 +8,17 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Release diagnostics (decision 0015, PR 4)
+
+- `pylair diagnostics show` reads schema-v1 support bundles or diagnostics
+  directories locally, merges rotated and watchdog shards into a filtered
+  timeline, marks stderr attribution honestly, skips torn lines with a count,
+  emits normalized records with `--json`, and refuses unknown future schema
+  versions. `pylair diagnostics path` prints the dev and installed log
+  locations for the project identifier.
+- Support-bundle reveal now reaps the platform file-manager child process,
+  and Windows Explorer selection quotes paths containing spaces or commas.
+
 ### Release diagnostics (decision 0015, PR 3)
 
 - Support bundles can now be exported in-app through the explicitly

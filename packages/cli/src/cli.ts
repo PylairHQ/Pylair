@@ -10,6 +10,12 @@ import { join, resolve } from "node:path";
 import { build } from "./build.js";
 import { emit } from "./codegen.js";
 import { dev } from "./dev.js";
+import {
+  diagnosticsPath,
+  diagnosticsShow,
+  parseDiagnosticsPathArgs,
+  parseDiagnosticsShowArgs,
+} from "./diagnostics.js";
 import { resolveModelSpec } from "./models.js";
 import { devSessionAlive, writeManualTrigger } from "./devwatch.js";
 import { doctor } from "./doctor.js";
@@ -37,6 +43,7 @@ Commands:
   dev       Run the app with supervised Python + hot reload
   build     Produce a native installer with bundled Python
   doctor    Diagnose environment and app config
+  diagnostics  Read support bundles and locate diagnostic logs
   codegen   Generate typed TypeScript stubs from @expose signatures
   wrap      Turn an existing Python web app into a desktop app (wrap mode)
   init      pylair init --mode wrap  (the same as \`pylair wrap\`)
@@ -69,6 +76,21 @@ codegen options:
   --python <path>       Interpreter to inspect the module
                         (default: $PYTHON, then python3)
   --check               Exit 1 if the output is stale; don't write
+
+diagnostics options:
+  pylair diagnostics show <path>   Read a support bundle .json or a diagnostics
+                                   directory (events.jsonl, rotated shards,
+                                   upwatch.jsonl), with a merged local timeline
+    --kind <kind>                  Only one kind (repeat or comma-separate)
+    --source <source>              Only one source (repeat or comma-separate)
+    --generation <n>               Only one generation (repeatable)
+    --since <timestamp>            Only records at or after an ISO timestamp
+    --tail <n>                     Print only the last n matching records
+    --stderr                       Shortcut for --kind stderr
+    --json                         Emit normalized records as JSON
+  pylair diagnostics path          Print the dev and installed diagnostics
+                                   directories for this project's identifier
+    --dir <path>                   App directory (default: cwd)
 
 build options:
   --dir <path>          App directory (default: cwd)
@@ -448,6 +470,41 @@ export function main(rawArgv: string[]): number | Promise<number> {
       return failed("restart", e);
     }
   }
+
+  if (command === "diagnostics") {
+    const [sub, ...subrest] = rest;
+    if (sub === "show") {
+      let opts: ReturnType<typeof parseDiagnosticsShowArgs>;
+      try {
+        opts = parseDiagnosticsShowArgs(subrest);
+      } catch (e) {
+        ui.error(`pylair diagnostics show: ${(e as Error).message}`);
+        return 2;
+      }
+      try {
+        return diagnosticsShow(opts);
+      } catch (e) {
+        return failed("diagnostics show", e);
+      }
+    }
+    if (sub === "path") {
+      let parsed: ReturnType<typeof parseDiagnosticsPathArgs>;
+      try {
+        parsed = parseDiagnosticsPathArgs(subrest);
+      } catch (e) {
+        ui.error(`pylair diagnostics path: ${(e as Error).message}`);
+        return 2;
+      }
+      try {
+        return diagnosticsPath(resolveAppDir(parsed.dir));
+      } catch (e) {
+        return failed("diagnostics path", e);
+      }
+    }
+    ui.error(`pylair diagnostics: unknown subcommand '${sub ?? ""}' (use 'show' or 'path')`);
+    return 2;
+  }
+
   if (command === "doctor") {
     const dir = resolveAppDir(argValue(rest, "--dir"));
     return doctor(dir).then((code) => code);
