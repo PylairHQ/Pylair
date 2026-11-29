@@ -177,12 +177,23 @@ function hhmmss(ms) {
     "." + p(t.getMilliseconds(), 3);
 }
 
-// stderr lines inside a call's time window — "during this call", never
-// "from this call": attribution is by timestamp, not causation.
+// stderr lines for a call. Runtime-supplied call ids are certain even when
+// the lossy diagnostic lane delivers them after the call end; fd lines in
+// the time window remain only time-window correlation, never causation.
 function stderrDuring(rec, stderrRows) {
   const start = rec.start_unix_ms;
   const end = rec.outcome?.kind === "in_flight" ? Date.now() : start + rec.latency_ms;
-  return (stderrRows || []).filter((s) => s.at_unix_ms >= start && s.at_unix_ms <= end);
+  const rows = stderrRows || [];
+  const certain = rows
+    .filter((s) => s.attribution === "certain" && s.call_id === rec.call_id)
+    .map((s) => ({ ...s, relation: "certain" }));
+  const certainSeq = new Set(certain.map((s) => s.seq));
+  const timed = rows
+    .filter((s) => s.at_unix_ms >= start && s.at_unix_ms <= end)
+    .filter((s) => s.attribution !== "certain")
+    .filter((s) => !certainSeq.has(s.seq))
+    .map((s) => ({ ...s, relation: "time-window" }));
+  return certain.concat(timed).sort((a, b) => a.seq - b.seq);
 }
 
 // The expandable detail of a call row (timeline and table share it):
@@ -215,12 +226,12 @@ function callDetailHtml(rec, stderrRows) {
   }
   const lines = stderrDuring(rec, stderrRows);
   if (lines.length) {
-    h += `<div style="margin-top:4px"><span class="errlbl">stderr during this call</span>` +
-         `<span style="color:#8b919c"> (${lines.length} line${lines.length === 1 ? "" : "s"},` +
-         ` by time window — not necessarily from it)</span>` +
+    h += `<div style="margin-top:4px"><span class="errlbl">stderr associated with this call</span>` +
+         `<span style="color:#8b919c"> (${lines.length} line${lines.length === 1 ? "" : "s"};` +
+         ` time-window rows are not necessarily from it)</span>` +
          `<div class="stderr-lines mono" style="margin-top:2px">`;
     for (const s of lines)
-      h += `<div><span style="color:#8b919c">${hhmmss(s.at_unix_ms)}</span> ${esc(s.line)}</div>`;
+      h += `<div><span style="color:#8b919c">${hhmmss(s.at_unix_ms)} [${esc(s.relation)}]</span> ${esc(s.line)}</div>`;
     h += `</div></div>`;
   }
   if (!h) h = `<div style="color:#8b919c">no error detail, no stderr in window</div>`;
@@ -361,9 +372,9 @@ function render(data) {
       const s = it.r;
       tl += `<div class="tl-row" data-key="${key}">` +
         `<span class="tl-time mono">${hhmmss(s.at_unix_ms)}</span>` +
-        `<span class="pill stderr">stderr</span>` +
+        `<span class="pill stderr">stderr ${esc(s.attribution || "unattributed")}</span>` +
         `<span class="tl-sum mono">${esc(s.line)}</span></div>`;
-      if (open) tl += `<div class="tl-detail"><pre class="mono">${esc(s.line)}</pre></div>`;
+      if (open) tl += `<div class="tl-detail"><div style="color:#8b919c">attribution: ${esc(s.attribution || "unattributed")}</div><pre class="mono">${esc(s.line)}</pre></div>`;
     } else {
       const t = it.r;
       const pcls = t.kind === "denial" ? "denial" : (t.kind === "codegen" ? "codegen" : "lifecycle");

@@ -96,8 +96,9 @@ impl Session<'_> {
             Ok(()) => {
                 let _ = task_out.send(task);
                 if let Some(inp) = &inspect_input {
-                    self.sup.inspect.note_start(
+                    self.sup.inspect.note_start_with_call_id(
                         task,
+                        id,
                         &fn_name,
                         owner.as_deref(),
                         self.inspect_mode(&fn_name, is_isolated),
@@ -263,8 +264,9 @@ impl Session<'_> {
             Ok(()) => {
                 let _ = task_out.send(Ok(task));
                 if let Some(inp) = &inspect_input {
-                    self.sup.inspect.note_start(
+                    self.sup.inspect.note_start_with_call_id(
                         task,
+                        id,
                         &fn_name,
                         owner.as_deref(),
                         self.inspect_mode(&fn_name, is_isolated),
@@ -493,6 +495,7 @@ impl Session<'_> {
         // (TASK_CANCELLED, results) before exiting —
         // deliver them so callers get what actually
         // happened, then sweep the rest.
+        let mut notifications = Vec::new();
         drain_exited_inbox(
             &mut self.io,
             &mut self.pending,
@@ -500,8 +503,12 @@ impl Session<'_> {
             &mut self.task_of_call,
             &mut self.done_tasks,
             &self.sup.fair,
+            &mut notifications,
         )
         .await;
+        for (method, params) in notifications {
+            self.on_diag_notification(&method, &params);
+        }
         fail_all(&mut self.pending, proto::RUNTIME_UNAVAILABLE, "shutdown").await;
         ControlFlow::Break(ExitCause::CleanShutdown)
     }

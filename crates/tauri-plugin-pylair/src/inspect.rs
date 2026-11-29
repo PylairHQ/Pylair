@@ -86,6 +86,7 @@ struct Inner {
 
 struct InFlight {
     seq: u64,
+    call_id: u64,
     fn_name: String,
     window: Option<String>,
     mode: &'static str,
@@ -109,6 +110,8 @@ pub struct Record {
     pub seq: u64,
     /// The supervisor task id.
     pub task: u64,
+    /// The JSON-RPC request id the runtime echoes in diag.stderr attribution.
+    pub call_id: u64,
     pub function: String,
     /// The owning window label; `null` for unattributed calls.
     pub window: Option<String>,
@@ -252,6 +255,12 @@ pub struct StderrRow {
     pub at_unix_ms: u64,
     pub generation: u64,
     pub line: String,
+    /// `certain` only when the runtime supplied call context; fd lines are
+    /// `unattributed`. Time-window is a per-call display relation, never
+    /// rewritten into certainty here.
+    pub attribution: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<u64>,
 }
 
 fn unix_ms() -> u64 {
@@ -345,6 +354,21 @@ impl InspectRef {
         input: &Value,
         is_stream: bool,
     ) {
+        self.note_start_with_call_id(task, 0, fn_name, window, mode, input, is_stream);
+    }
+
+    /// `note_start` plus the wire request id used by diag.stderr attribution.
+    #[allow(clippy::too_many_arguments)]
+    pub fn note_start_with_call_id(
+        &self,
+        task: u64,
+        call_id: u64,
+        fn_name: &str,
+        window: Option<&str>,
+        mode: &'static str,
+        input: &Value,
+        is_stream: bool,
+    ) {
         if !self.enabled() {
             return;
         }
@@ -381,6 +405,7 @@ impl InspectRef {
             task,
             InFlight {
                 seq,
+                call_id,
                 fn_name: fn_name.to_string(),
                 window: window.map(str::to_string),
                 mode,
@@ -460,6 +485,7 @@ impl InspectRef {
         inner.ring.push_back(Record {
             seq: f.seq,
             task,
+            call_id: f.call_id,
             function: f.fn_name,
             window: f.window,
             mode: f.mode,
@@ -507,6 +533,17 @@ impl InspectRef {
     /// upstream assembler already caps it: the ring's memory bound is
     /// its own contract.
     pub fn note_stderr(&self, generation: u64, line: &str) {
+        self.note_stderr_attributed(generation, line, "unattributed", None);
+    }
+
+    /// Runtime-relayed stderr with explicit attribution metadata.
+    pub fn note_stderr_attributed(
+        &self,
+        generation: u64,
+        line: &str,
+        attribution: &str,
+        call_id: Option<u64>,
+    ) {
         if !self.enabled() {
             return;
         }
@@ -526,6 +563,8 @@ impl InspectRef {
             at_unix_ms: unix_ms(),
             generation,
             line: truncate_chars(line, STDERR_RING_CHARS),
+            attribution: attribution.to_string(),
+            call_id,
         });
     }
 
@@ -592,6 +631,7 @@ impl InspectRef {
                 serde_json::json!({
                     "seq": f.seq,
                     "task": 0,
+                    "call_id": f.call_id,
                     "function": f.fn_name,
                     "window": f.window,
                     "mode": f.mode,

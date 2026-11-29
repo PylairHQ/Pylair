@@ -227,6 +227,22 @@ fn timeline_ring_bounded() {
 }
 
 #[test]
+fn stderr_attribution_and_call_id_are_recorded_honestly() {
+    let tap = InspectRef::new(true, false);
+    tap.note_start_with_call_id(7, 42, "f", None, "inline", &json!(null), false);
+    tap.note_end(7, Outcome::Ok, Some(&json!(null)));
+    tap.note_stderr_attributed(0, "python line", "certain", Some(42));
+    tap.note_stderr(0, "fd line");
+    let snap = tap.snapshot();
+    assert_eq!(snap["records"][0]["call_id"], 42);
+    let rows = snap["stderr"].as_array().unwrap();
+    assert_eq!(rows[0]["attribution"], "certain");
+    assert_eq!(rows[0]["call_id"], 42);
+    assert_eq!(rows[1]["attribution"], "unattributed");
+    assert!(rows[1].get("call_id").is_none());
+}
+
+#[test]
 fn stderr_ring_bounded_and_line_capped() {
     let tap = InspectRef::new(true, false);
     for i in 0..(STDERR_CAPACITY + 100) {

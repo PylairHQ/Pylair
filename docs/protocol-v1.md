@@ -200,6 +200,9 @@ they don't know):
 | `log` | runtime→host | `{level, msg}` | structured log line (also goes to stderr) |
 | `ready` | runtime→host | `{url}` | **optional, web runtimes only**: the wrapped server answers HTTP at `url`; see §4.1. Bridge runtimes never send it, and a bridge-mode host ignores it like any unknown notification |
 | `app.component` | runtime→host | `{name, phase, progress?, detail?}` | **optional, bridge runtimes only**: a coalesced report of one app-declared component's readiness (decisions 0007). `phase` ∈ `"loading" \| "ready" \| "failed"`; `progress` is a float in `[0, 1]`, absent when indeterminate; `detail` is free text. Fire-and-forget — a host that predates it ignores it like any unknown notification |
+| `host.capabilities` | host→runtime | `{diag_stderr: true}` | additive capability advertisement sent on the control lane after `hello` acceptance and before the generation's first call; see §3.3 |
+| `diag.stderr` | runtime→host | `{line, call_id?}` | one Python-level stderr line after diagnostics negotiation; `call_id` is present only when runtime call context is certain; see §3.3 |
+| `diag.event` | runtime→host | `{name, fields}` | one app-defined diagnostic event: a namespaced lowercase name and scalar-only fields; see §3.3 |
 
 ### 3.1 Calls and streaming
 
@@ -279,6 +282,56 @@ on a generator while it holds credit for that task.
 
 A `pending` ack therefore means "will be cancelled", never "already
 finished" — the host reports `cancelled`, not `completed`.
+
+### 3.3 Diagnostic stderr and app events
+
+Diagnostics negotiation is additive and does not bump the protocol
+version. After accepting `hello`, and before forwarding any call for
+that generation, a host that understands Python stderr attribution sends
+`host.capabilities` with `{diag_stderr: true}` on the host-to-runtime
+control lane. Unknown notifications are ignored in both directions, so
+an old runtime tolerates the advertisement and an old host simply never
+sends it.
+
+The runtime installs one writer object as both `sys.stdout` and
+`sys.stderr` before user code runs. It starts in pass-through mode: every
+write goes directly to the real stderr fd, with no buffering, replay or
+reordering. If the capability never arrives, that behavior is unchanged
+forever. If it arrives, the wrapper switches at the next write boundary.
+After the switch, Python-level writes are assembled into lines, capped at
+8 KiB encoded bytes, visibly truncated with `…[truncated]`, and sent only
+as `diag.stderr` frames. They are not also written to the fd. Raw fd
+writes, C extensions and subprocess output still travel the fd and remain
+unattributed.
+
+`call_id` is the wire request id of the call whose context produced the
+line. Async tasks inherit the context; executor calls run under a copied
+context; worker calls carry it over their private channel. A line is
+attributed only when every write composing it carried the same call
+context. Mixed-context lines and lines outside a call omit `call_id`.
+`flush()` and runtime shutdown emit a partial line as its own record.
+Fatal-output paths write directly to the original stderr fd after a
+bounded diagnostic flush of at most 250 ms. The host deduplicates only
+the fatal-mirror case: same generation, exact post-cap line, and frame/fd
+copies within 250 ms.
+
+`diag.stderr` consumes no stream credit. Runtime diagnostic frames use a
+dedicated bounded drop-oldest queue of 512 lines feeding the shared frame
+writer at the lowest outbound priority. Non-diagnostic protocol frames
+dequeue first, enqueueing never blocks user code, overflow emits
+`[dropped N stderr lines]` before the next surviving line, and a full
+diagnostic queue neither fails a call nor counts toward the outbound
+host-not-draining tripwire. The host applies the same 8 KiB cap
+defensively, injects the plain line into the existing stderr fan-out, and
+records the attribution metadata separately. The externally emitted
+`pylair://stderr` payload remains the plain line.
+
+`diag.event` is the wire form of `pylair.diagnostic(name, fields)`. The
+name must be lowercase and namespaced, such as `model.load_finished`.
+`fields` must be an object whose values are only strings, finite numbers,
+booleans or null; the serialized params are capped at 4096 bytes. Invalid
+events are dropped. Host configuration may disable recording them without
+affecting lifecycle or stderr diagnostics.
 
 ## 4. Handshake and lifecycle
 
@@ -536,8 +589,8 @@ Call data and lifecycle events use different mechanisms:
   generation resolves `not_found` — it can never control a new task. The
   owner is always the Tauri-reported window label, never a JS-supplied
   argument. Destroying a window cancels all of its tasks.
-- **Control frames have their own lane.** `cancel`, `stream.credit` and
-  `shutdown` are queued on a small dedicated channel the writer drains
+- **Control frames have their own lane.** `cancel`, `stream.credit`, `shutdown` and
+  `host.capabilities` are queued on a small dedicated channel the writer drains
   before data frames — a stream flood can fill the data lane but cannot
   starve or silently drop control; a failed queue send surfaces as an
   explicit failure. `ping` is different again: a single latest-wins slot
@@ -551,7 +604,8 @@ Call data and lifecycle events use different mechanisms:
   `LIMIT_EXCEEDED{limit:"inbound_queue"}` if it carries a request id,
   or dropped with a log line if not - the reader never waits, so a
   control frame later in the pipe is never stuck behind queued data.
-  Inbound control (`cancel`, `stream.credit`, `shutdown`) always
+  Inbound control (`cancel`, `stream.credit`, `shutdown`,
+  `host.capabilities`) always
   enqueues and sorts ahead of queued data, so a flood cannot starve
   the cancel that is meant to stop it.
 - `shutdown()` resolves to what cleanup achieved — `terminated` (grace

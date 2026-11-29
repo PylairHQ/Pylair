@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import errno
 import inspect
 import os
@@ -16,7 +17,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from pylair import _json, _readiness
+from pylair import _diag, _json, _readiness
 from pylair import _protocol as proto
 from pylair import proc as _proc_impl
 from pylair._devtb import format_dev_traceback as _devtb
@@ -338,9 +339,11 @@ class TaskRegistry:
         else:
             coro = self._runner(task, kind, fn_name, fn, input, worker)
         _token = _proc_impl._current_task_id.set(task_id)
+        _diag_token = _diag.current_call_id.set(call_id)
         try:
             task.asyncio_task = asyncio.create_task(coro)
         finally:
+            _diag.current_call_id.reset(_diag_token)
             _proc_impl._current_task_id.reset(_token)
 
         # Control frames that beat the call here land now, not never.
@@ -426,6 +429,7 @@ class TaskRegistry:
                 ),
             )
         except Exception as e:  # noqa: BLE001 - user boundary
+            _diag.emit_exception_traceback(e, task.call_id)
             self._finish(
                 task,
                 proto.error_response(
@@ -436,7 +440,8 @@ class TaskRegistry:
     async def _run_sync(self, task: Task, fn: Callable[..., Any], input: dict) -> None:
         loop = asyncio.get_running_loop()
         try:
-            result = await loop.run_in_executor(None, lambda: fn(**input))
+            ctx = contextvars.copy_context()
+            result = await loop.run_in_executor(None, ctx.run, lambda: fn(**input))
             if task.ret_schema is not None:
                 result = _json.coerce_result(task.ret_schema, result)
             self._finish(task, proto.response(task.call_id, result))
@@ -451,6 +456,7 @@ class TaskRegistry:
                 ),
             )
         except Exception as e:  # noqa: BLE001 - user boundary
+            _diag.emit_exception_traceback(e, task.call_id)
             self._finish(
                 task,
                 proto.error_response(
@@ -527,6 +533,7 @@ class TaskRegistry:
                 ),
             )
         except Exception as e:  # noqa: BLE001 - user boundary
+            _diag.emit_exception_traceback(e, task.call_id)
             await _aclose_quietly(agen)
             self._finish(
                 task,
@@ -549,7 +556,11 @@ class TaskRegistry:
                 # The worker compares its ppid against this at startup —
                 # a mismatch means the runtime died during the exec and
                 # it is already orphaned (see _worker._exit_with_parent).
-                "env": {**os.environ, "PYLAIR_WORKER_PARENT": str(os.getpid())},
+                "env": {
+                    **os.environ,
+                    "PYLAIR_WORKER_PARENT": str(os.getpid()),
+                    "PYLAIR_DIAG_STDERR": "1" if _diag.capture_enabled() else "0",
+                },
             }
             if sys.platform == "win32":
                 kwargs["creationflags"] = 0  # taskkill /T handles the tree
@@ -563,7 +574,8 @@ class TaskRegistry:
                 fn_name,
                 **kwargs,
             )
-            out, _ = await task.worker.communicate(_json.dumps(input).encode())
+            request = {"input": input, "call_id": task.call_id}
+            out, _ = await task.worker.communicate(_json.dumps(request).encode())
             if task.worker.returncode != 0:
                 tail = out.decode(errors="replace")[-2000:]
                 self._finish(
@@ -577,6 +589,7 @@ class TaskRegistry:
                 )
                 return
             payload = _json.loads(out)
+            self._forward_worker_diag(payload)
             if "error" in payload:
                 self._finish(
                     task,
@@ -677,7 +690,14 @@ class TaskRegistry:
             # task.worker is set before the first await so cancel's kill
             # path reaches the serving member exactly like process mode.
             task.worker = member.proc
-            body = _json.dumps({"op": "call", "input": input}).encode()
+            body = _json.dumps(
+                {
+                    "op": "call",
+                    "input": input,
+                    "call_id": task.call_id,
+                    "diag_stderr": _diag.capture_enabled(),
+                }
+            ).encode()
             member.proc.stdin.write(_LEN.pack(len(body)) + body)
             await member.proc.stdin.drain()
             # Frames until the terminal: {"started": true} marks the
@@ -807,6 +827,7 @@ class TaskRegistry:
                     # release, not at the response (0008 §4).
                     self._arm_idle_timer(pool, member)
                 self._wake_next(pool)
+        self._forward_worker_diag(payload)
         if "error" in payload:
             self._finish(
                 task,
@@ -1605,6 +1626,27 @@ class TaskRegistry:
                             task.call_id, proto.TASK_CANCELLED, "task cancelled"
                         ),
                     )
+
+    def _forward_worker_diag(self, payload: dict) -> None:
+        """Relay worker-collected diagnostics onto the runtime's lossy lane.
+
+        The entries already carry worker-side context. Normal protocol frames
+        still dequeue ahead of them in the runtime writer, so this never
+        delays the call terminal that follows.
+        """
+        for item in payload.pop("diag", []) or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            if kind == "stderr" and isinstance(item.get("line"), str):
+                call_id = item.get("call_id")
+                _diag.emit_stderr_line(
+                    item["line"], call_id if isinstance(call_id, (int, str)) else None
+                )
+            elif kind == "event" and isinstance(item.get("name"), str):
+                fields = item.get("fields")
+                if isinstance(fields, dict):
+                    _diag.forward_event(item["name"], fields)
 
     def _forward_blob_regs(self, task: Task, payload: dict) -> None:
         """A worker wrote blob files into the shared PYLAIR_BLOB_DIR and

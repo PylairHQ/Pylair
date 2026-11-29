@@ -9,6 +9,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pylair import models, proc, update
 from pylair._bigint import BigInt
 from pylair._blob import Blob
+from pylair._diag import diagnostic
 from pylair._expose import WorkerConfig, expose, isolated, warm
 from pylair._readiness import failed, loading, on_startup, ready
 from pylair.proc import binary
@@ -18,6 +19,7 @@ __all__ = [
     "Blob",
     "WorkerConfig",
     "binary",
+    "diagnostic",
     "expose",
     "failed",
     "isolated",

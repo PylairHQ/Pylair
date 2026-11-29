@@ -82,6 +82,63 @@ def print_then_answer(text: str) -> str:
 
 
 @expose
+async def async_print(text: str) -> str:
+    print(f"async print: {text}")
+    await asyncio.sleep(0)
+    return text
+
+
+@expose
+def uncopied_thread_print(text: str) -> str:
+    import threading
+
+    def write() -> None:
+        print(f"thread print: {text}")
+
+    t = threading.Thread(target=write)
+    t.start()
+    t.join()
+    return text
+
+
+@expose
+def mixed_context_print(text: str) -> str:
+    import threading
+
+    sys.stderr.write(f"mixed {text} ")
+    t = threading.Thread(target=lambda: sys.stderr.write("tail\n"))
+    t.start()
+    t.join()
+    return text
+
+
+@expose
+async def stream_print(text: str):
+    print(f"stream print: {text}")
+    yield text
+
+
+@expose
+async def cancel_print_sleep(text: str) -> str:
+    print(f"cancel print: {text}")
+    await asyncio.sleep(30)
+    return text
+
+
+@expose
+def emit_app_event() -> str:
+    pylair.diagnostic("model.load_finished", {"model": "small", "ms": 1234, "ok": True})
+    return "emitted"
+
+
+@expose
+def flood_print(n: int) -> str:
+    for i in range(n):
+        print(f"flood line {i} " + ("x" * 200))
+    return "flood-done"
+
+
+@expose
 async def echo_later(text: str, delay: float = 0.01) -> str:
     await asyncio.sleep(delay)
     return text
@@ -243,6 +300,12 @@ def sigterm_immune(ready_file: str) -> str:
 # ---- warm workers (decision 0008) ------------------------------------------
 # Each fixture runs in the function's own pool; `warm_pid` is the identity
 # witness (same pid = same process = warm), the rest drive one behavior.
+
+
+@expose(worker={"mode": "warm"})
+def warm_print(text: str) -> str:
+    print(f"warm print: {text}")
+    return text
 
 
 @expose(worker={"mode": "warm"})

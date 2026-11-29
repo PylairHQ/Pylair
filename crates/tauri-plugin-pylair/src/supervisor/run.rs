@@ -25,6 +25,7 @@ use super::health::{self, ExitKind, HealthRef};
 #[cfg(target_os = "linux")]
 use super::platform_unix::PdeathAnchor;
 use super::spawn::spawn_child;
+use super::stderr::FatalMirrorDedupe;
 use super::stream::StreamSink;
 use super::wire::{cancel_outcome, jitter, mtime, Ctrl};
 use crate::blobs::{BlobLimits, BlobRegistry, BlobRegistryRef};
@@ -312,6 +313,7 @@ pub fn spawn(
         last_exit_code: None,
         last_exit_signal: None,
         blobs: blobs.clone(),
+        stderr_dedupe: FatalMirrorDedupe::default(),
         #[cfg(target_os = "linux")]
         pdeath_anchor: None,
     }
@@ -383,6 +385,8 @@ struct Supervisor {
     /// owner through `Session.tasks`, `Session::drop` wipes the
     /// generation's entries and dir.
     blobs: BlobRegistryRef,
+    /// Exact fatal-mirror suppression shared by the frame path and fd drain.
+    stderr_dedupe: FatalMirrorDedupe,
     /// Linux only: the one long-lived pdeathsig anchor thread every spawn
     /// in this supervisor's lifetime goes through (created lazily).
     /// Dropping it at actor exit closes the job channel; the thread then
@@ -585,6 +589,7 @@ impl Supervisor {
                 &self.events,
                 &self.inspect,
                 self.generation,
+                &self.stderr_dedupe,
                 &mut self.pdeath_anchor,
             )
             .await;
@@ -595,6 +600,7 @@ impl Supervisor {
                 &self.events,
                 &self.inspect,
                 self.generation,
+                &self.stderr_dedupe,
             )
             .await;
             let cause = match spawned {
@@ -994,6 +1000,7 @@ async fn drain_exited_inbox(
     task_of_call: &mut HashMap<u64, u64>,
     done_tasks: &mut HashSet<u64>,
     fair: &FairnessRef,
+    notifications: &mut Vec<(String, Value)>,
 ) {
     let deadline = Instant::now() + Duration::from_millis(250);
     loop {
@@ -1005,8 +1012,15 @@ async fn drain_exited_inbox(
             Ok(Some(m)) => m,
             _ => return, // channel closed (reader hit EOF) or nothing left
         };
-        let Ok(InMsg::Response { id, result, error }) = msg else {
-            continue; // notifications from a dead runtime are moot
+        let (id, result, error) = match msg {
+            Ok(InMsg::Response { id, result, error }) => (id, result, error),
+            Ok(InMsg::Notification { method, params }) => {
+                // Diagnostics are the dying runtime's evidence, not moot
+                // traffic: the caller processes them after response delivery.
+                notifications.push((method, params.unwrap_or(Value::Null)));
+                continue;
+            }
+            _ => continue,
         };
         let out = match (result, error) {
             (_, Some(e)) => Err(e),

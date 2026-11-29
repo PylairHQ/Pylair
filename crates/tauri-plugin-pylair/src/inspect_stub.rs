@@ -114,6 +114,19 @@ impl InspectRef {
     }
 
     #[inline(always)]
+    pub fn note_start_with_call_id(
+        &self,
+        _task: u64,
+        _call_id: u64,
+        _fn_name: &str,
+        _window: Option<&str>,
+        _mode: &'static str,
+        _input: &Value,
+        _is_stream: bool,
+    ) {
+    }
+
+    #[inline(always)]
     pub fn note_chunk(&self, _task: u64, _value: &Value) {}
 
     #[inline(always)]
@@ -124,6 +137,15 @@ impl InspectRef {
 
     #[inline(always)]
     pub fn note_stderr(&self, _generation: u64, _line: &str) {}
+
+    pub fn note_stderr_attributed(
+        &self,
+        _generation: u64,
+        _line: &str,
+        _attribution: &str,
+        _call_id: Option<u64>,
+    ) {
+    }
 
     #[inline(always)]
     pub fn note_codegen_status(&self, _raw: &str) {}
