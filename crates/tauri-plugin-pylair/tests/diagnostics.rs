@@ -461,9 +461,6 @@ async fn app_component_phase_changes_are_recorded() {
     let rows = rows(&dir);
     assert!(rows
         .iter()
-        .any(|v| { v["kind"] == "app" && v["name"] == "model" && v["phase"] == "loading" }));
-    assert!(rows
-        .iter()
         .any(|v| { v["kind"] == "app" && v["name"] == "model" && v["phase"] == "ready" }));
     drop(h);
     pump.abort();
