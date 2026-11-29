@@ -1643,6 +1643,11 @@ class TaskRegistry:
                 _diag.emit_stderr_line(
                     item["line"], call_id if isinstance(call_id, (int, str)) else None
                 )
+            elif kind == "exception" and isinstance(item.get("line"), str):
+                call_id = item.get("call_id")
+                _diag.emit_exception_line(
+                    item["line"], call_id if isinstance(call_id, (int, str)) else None
+                )
             elif kind == "event" and isinstance(item.get("name"), str):
                 fields = item.get("fields")
                 if isinstance(fields, dict):

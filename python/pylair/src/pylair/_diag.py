@@ -322,22 +322,29 @@ def emit_stderr_line(line: str, call_id: int | str | None = None) -> None:
     _emit_stderr_line(cap_line_text(line), call_id)
 
 
+def emit_exception_line(line: str, call_id: int | str | None = None) -> None:
+    """Emit one diagnostics-only exception line when capture is negotiated."""
+    if not capture_enabled():
+        return
+    sender = _sender
+    if sender is None:
+        return
+    params: dict[str, Any] = {"line": cap_line_text(line)}
+    if call_id is not None:
+        params["call_id"] = call_id
+    try:
+        sender("diag.exception", params, True)
+    except Exception:  # noqa: BLE001,S110 - diagnostics never fail user code
+        pass
+
+
 def emit_exception_traceback(exc: BaseException, call_id: int | str | None) -> None:
     """The call-boundary traceback copy required by decision 0015 section 3."""
     if not capture_enabled():
         return
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-    sender = _sender
-    if sender is None:
-        return
     for line in text.splitlines():
-        params: dict[str, Any] = {"line": cap_line_text(line)}
-        if call_id is not None:
-            params["call_id"] = call_id
-        try:
-            sender("diag.exception", params, True)
-        except Exception:  # noqa: BLE001,S110 - diagnostics never fail user code
-            pass
+        emit_exception_line(line, call_id)
 
 
 def flush_partial() -> None:

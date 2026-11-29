@@ -7,6 +7,7 @@ import asyncio
 import enum
 import os
 import sys
+import threading
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -156,10 +157,35 @@ def emit_app_event() -> str:
 
 
 @expose
-def flood_print(n: int) -> str:
+def flood_print(n: int, width: int = 200) -> str:
     for i in range(n):
-        print(f"flood line {i} " + ("x" * 200))
+        print(f"flood line {i} " + ("x" * width))
+    os.write(1, b"flood fixture done\n")
     return "flood-done"
+
+
+_gated_boom_lock = threading.Lock()
+_gated_boom_done = threading.Event()
+_gated_boom_count = 0
+
+
+@expose
+def gated_boom() -> None:
+    global _gated_boom_count
+    with _gated_boom_lock:
+        _gated_boom_count += 1
+        if _gated_boom_count >= 20:
+            _gated_boom_done.set()
+    raise ValueError("gated boom")
+
+
+@expose
+def gated_success(text: str) -> str:
+    # This executor thread proves work can finish independently of the event
+    # loop; its raw fd marker is the synchronization event for the wire test.
+    _gated_boom_done.wait()
+    os.write(1, b"gated success executor ran\n")
+    return text
 
 
 @expose
@@ -277,6 +303,11 @@ def isolated_env_flag() -> dict:
 
 
 @expose(isolated=True)
+def isolated_boom() -> None:
+    raise ValueError("isolated boom")
+
+
+@expose(isolated=True)
 def isolated_print(text: str) -> str:
     # stdout hygiene inside the worker: print() must not corrupt the result.
     print(f"worker print: {text}")
@@ -324,6 +355,11 @@ def sigterm_immune(ready_file: str) -> str:
 # ---- warm workers (decision 0008) ------------------------------------------
 # Each fixture runs in the function's own pool; `warm_pid` is the identity
 # witness (same pid = same process = warm), the rest drive one behavior.
+
+
+@expose(worker={"mode": "warm"})
+def warm_boom() -> None:
+    raise ValueError("warm boom")
 
 
 @expose(worker={"mode": "warm"})

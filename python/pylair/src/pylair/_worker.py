@@ -171,12 +171,16 @@ def _install_interrupt() -> None:
         signal.signal(signal.SIGINT, _on_interrupt)
 
 
-def _exception_payload(e: BaseException) -> dict:
+def _exception_payload(
+    e: BaseException, call_id: int | str | None = None, *, emit: bool = True
+) -> dict:
     """The generic error body for failures outside a mapped type.
 
     The traceback rides only when the host opted in (dev builds) — a
     release app must never leak source paths or code into end-user
     machines, no matter which worker shape raised (protocol §8)."""
+    if emit:
+        _diag.emit_exception_traceback(e, call_id)
     data: dict = {"type": type(e).__name__}
     tb = _devtb(e)
     if tb is not None:
@@ -195,6 +199,8 @@ _diag_queue = _diag.LossyDiagQueue()
 def _worker_diag_sender(method: str, params: dict, counts_stderr: bool) -> None:
     if method == "diag.stderr":
         payload = {"kind": "stderr", **params}
+    elif method == "diag.exception":
+        payload = {"kind": "exception", **params}
     elif method == "diag.event":
         payload = {"kind": "event", **params}
     else:
@@ -329,7 +335,7 @@ def _invoke(
             }
         }
     except BaseException as e:  # noqa: BLE001 - boundary: report everything
-        return _exception_payload(e)
+        return _exception_payload(e, call_id)
 
 
 def _serve_loop(module_name: str, fn_name: str, out_fd: int) -> int:
@@ -351,7 +357,7 @@ def _serve_loop(module_name: str, fn_name: str, out_fd: int) -> int:
         entry = exposed_functions().get(fn_name)
     except BaseException as e:  # noqa: BLE001 - serve the failure as a payload
         entry = None
-        import_error = _exception_payload(e)
+        import_error = _exception_payload(e, emit=False)
 
     chan = _transport.FrameChannel(rfd=0, wfd=out_fd)
     while True:
@@ -453,7 +459,7 @@ def main() -> int:
             entry, fn_name, module_name, input, regs=regs, call_id=call_id
         )
     except BaseException as e:  # noqa: BLE001 - boundary: report everything
-        payload = _exception_payload(e)
+        payload = _exception_payload(e, emit=False)
         regs = {}
 
     os.write(out_fd, _json.dumps_collect(payload, regs).encode())

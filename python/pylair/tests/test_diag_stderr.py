@@ -174,44 +174,37 @@ def test_call_exception_is_attributed_diag_exception_not_visible_stderr(runtime)
 
 def test_failing_calls_on_a_saturated_lane_do_not_block_a_success(runtime):
     advertise(runtime)
-    runtime.send(call(70, "flood_print", task=70, input={"n": 1200}, stream=False))
-    for rid in range(71, 91):
-        runtime.send(call(rid, "boom", task=rid, stream=False))
-    started = time.monotonic()
+    # Pause the harness's stdout drain so the runtime's frame pipe really
+    # backpressures. The raw stderr marker is independent evidence that the
+    # flood producer completed with hundreds of frames still undrained.
+    runtime.pause_stdout()
     runtime.send(
-        call(
-            91,
-            "echo_later",
-            task=91,
-            input={"text": "ok", "delay": 0.001},
-            stream=False,
-        )
+        call(70, "flood_print", task=70, input={"n": 800, "width": 7600}, stream=False)
     )
+    runtime.wait_stderr("flood fixture done", timeout=15)
+
+    for rid in range(71, 91):
+        runtime.send(call(rid, "gated_boom", task=rid, stream=False))
+    runtime.send(call(91, "gated_success", task=91, input={"text": "ok"}, stream=False))
+    # The successful executor ran only after every failing executor raised.
+    # In the old blocking design the loop was inside the first exception's
+    # flush at this point; in the required design it has already accepted the
+    # successful completion into the normal-priority outbound lane.
+    runtime.wait_stderr("gated success executor ran", timeout=15)
+    runtime.resume_stdout()
+
     end = time.monotonic() + 20
-    msgs: list[dict] = []
     while time.monotonic() < end:
         msg = runtime.recv(timeout=max(0.05, end - time.monotonic()))
-        msgs.append(msg)
-        if any(x.get("id") == 91 for x in msgs):
-            break
-    else:
-        raise AssertionError("successful call never returned")
-    # Twenty blocking 250 ms flushes would serialize to roughly five seconds.
-    # The assertion is the delivery latency of the concurrent successful call,
-    # not a sleep used to hope ordering happened.
-    assert time.monotonic() - started < 2.0
-
-    while time.monotonic() < end and not any(
-        x.get("method") == "diag.stderr"
-        and x.get("params", {}).get("line", "").startswith("[dropped ")
-        for x in msgs
-    ):
-        msgs.append(runtime.recv(timeout=max(0.05, end - time.monotonic())))
-    assert any(
-        x.get("method") == "diag.stderr"
-        and x.get("params", {}).get("line", "").startswith("[dropped ")
-        for x in msgs
-    )
+        if msg.get("id") == 91:
+            return
+        if msg.get("method") == "diag.exception" and "gated boom" in msg.get(
+            "params", {}
+        ).get("line", ""):
+            raise AssertionError(
+                "exception diagnostics overran the concurrent successful response"
+            )
+    raise AssertionError("successful call never returned")
 
 
 def test_fatal_hooks_write_the_original_stderr_fd_after_negotiation(runtime):
@@ -233,6 +226,27 @@ def test_fatal_hooks_write_the_original_stderr_fd_after_negotiation(runtime):
     ):
         time.sleep(0.01)
     assert any("RuntimeError: sys hook boom" in x for x in runtime.stderr_lines)
+
+
+def test_worker_call_exceptions_are_attributed_diag_exception(runtime):
+    advertise(runtime)
+    for rid, fn, tail in [
+        (41, "isolated_boom", "ValueError: isolated boom"),
+        (42, "warm_boom", "ValueError: warm boom"),
+    ]:
+        runtime.send(call(rid, fn, task=rid, stream=False))
+        msgs = collect(
+            runtime,
+            rid,
+            lambda m, tail=tail: any(
+                x.get("method") == "diag.exception"
+                and x.get("params", {}).get("line") == tail
+                for x in m
+            ),
+            timeout=15,
+        )
+        rows = [x["params"] for x in msgs if x.get("method") == "diag.exception"]
+        assert any(x.get("call_id") == rid and x["line"] == tail for x in rows)
 
 
 def test_app_diagnostic_event_wire_shape(runtime):

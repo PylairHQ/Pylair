@@ -45,6 +45,9 @@ class Runtime:
         )
         self._q: queue.Queue = queue.Queue()
         self.stderr_lines: list[str] = []
+        self.stderr_cond = threading.Condition()
+        self._stdout_resume = threading.Event()
+        self._stdout_resume.set()
         self.io_error: str | None = None
         self._stdout_t = threading.Thread(target=self._drain_stdout, daemon=True)
         self._stdout_t.start()
@@ -54,6 +57,7 @@ class Runtime:
     def _drain_stdout(self) -> None:
         try:
             while True:
+                self._stdout_resume.wait()
                 hdr = self.proc.stdout.read(4)
                 if len(hdr) < 4:
                     return
@@ -68,7 +72,26 @@ class Runtime:
 
     def _drain_stderr(self) -> None:
         for line in self.proc.stderr:
-            self.stderr_lines.append(line.decode(errors="replace"))
+            with self.stderr_cond:
+                self.stderr_lines.append(line.decode(errors="replace"))
+                self.stderr_cond.notify_all()
+
+    def pause_stdout(self) -> None:
+        self._stdout_resume.clear()
+
+    def resume_stdout(self) -> None:
+        self._stdout_resume.set()
+
+    def wait_stderr(self, needle: str, timeout: float = 10.0) -> None:
+        """Block until a raw stderr line contains needle (no polling sleep)."""
+        with self.stderr_cond:
+            found = self.stderr_cond.wait_for(
+                lambda: any(needle in line for line in self.stderr_lines), timeout
+            )
+        if not found:
+            raise AssertionError(
+                f"missing stderr line containing {needle!r}: {self.stderr_lines!r}"
+            )
 
     def send(self, msg: dict) -> None:
         body = json.dumps(msg).encode()
