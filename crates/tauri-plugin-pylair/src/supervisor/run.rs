@@ -97,7 +97,7 @@ pub fn strip_inherited_binaries(spec: &mut crate::supervisor::config::SpawnSpec)
     if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
         && std::env::var_os(crate::binaries::BINARIES_ENV).is_some()
     {
-        eprintln!(
+        crate::diag_eprintln!(
             "pylair: inherited PYLAIR_BINARIES ignored in a release build; \
              the bundled manifest is authoritative"
         );
@@ -461,11 +461,26 @@ impl Supervisor {
             }
             self.health.lock().unwrap().note_transition();
             let _ = self.state_tx.send(to);
-            self.events.emit(RuntimeEvent::StateChanged {
-                from,
-                to,
-                detail: detail.into(),
-            });
+            let detail = detail.into();
+            // Diagnostics (0015): every real lifecycle transition is a
+            // tier-1 record stderr volume can never evict.
+            self.config.diag.event(
+                "state",
+                Some(self.generation),
+                serde_json::Map::from_iter([
+                    (
+                        "from".into(),
+                        serde_json::Value::String(format!("{from:?}").to_lowercase()),
+                    ),
+                    (
+                        "to".into(),
+                        serde_json::Value::String(format!("{to:?}").to_lowercase()),
+                    ),
+                    ("detail".into(), serde_json::Value::String(detail.clone())),
+                ]),
+            );
+            self.events
+                .emit(RuntimeEvent::StateChanged { from, to, detail });
         }
     }
 
@@ -594,6 +609,16 @@ impl Supervisor {
                             generation: self.generation,
                             pid: io.pid,
                         });
+                    self.config.diag.event(
+                        "spawn",
+                        Some(self.generation),
+                        serde_json::Map::from_iter([(
+                            "pid".into(),
+                            io.pid
+                                .map(serde_json::Value::from)
+                                .unwrap_or(serde_json::Value::Null),
+                        )]),
+                    );
                     self.run_child(io, blob_dir).await
                 }
                 Err(e) => {
@@ -614,6 +639,14 @@ impl Supervisor {
                 // restart accounting (crashed | fatal | dev_restart), and
                 // an operator stop is terminal, not an exit cause.
                 ExitCause::CleanShutdown => {
+                    self.config.diag.event(
+                        "exit",
+                        Some(self.generation),
+                        serde_json::Map::from_iter([(
+                            "class".into(),
+                            serde_json::Value::String("clean".into()),
+                        )]),
+                    );
                     self.set_state(State::Stopped, "shutdown");
                     return;
                 }
@@ -622,6 +655,17 @@ impl Supervisor {
                         .lock()
                         .unwrap()
                         .note_exit(ExitKind::DevRestart, "source changed".into());
+                    self.config.diag.event(
+                        "exit",
+                        Some(self.generation),
+                        serde_json::Map::from_iter([
+                            (
+                                "class".into(),
+                                serde_json::Value::String("dev_restart".into()),
+                            ),
+                            ("manual".into(), serde_json::Value::Bool(manual)),
+                        ]),
+                    );
                     self.set_state(State::Restarting, "source changed");
                     if manual {
                         // The operator asked for this one: they fixed the
@@ -643,6 +687,14 @@ impl Supervisor {
                         .lock()
                         .unwrap()
                         .note_exit(ExitKind::Fatal, reason.clone());
+                    self.config.diag.event(
+                        "exit",
+                        Some(self.generation),
+                        serde_json::Map::from_iter([
+                            ("class".into(), serde_json::Value::String("fatal".into())),
+                            ("reason".into(), serde_json::Value::String(reason.clone())),
+                        ]),
+                    );
                     self.inspect
                         .note_event(crate::inspect::TimelineEvent::Exit {
                             generation: self.generation,
@@ -667,6 +719,14 @@ impl Supervisor {
                         .lock()
                         .unwrap()
                         .note_exit(ExitKind::Crashed, reason.clone());
+                    self.config.diag.event(
+                        "exit",
+                        Some(self.generation),
+                        serde_json::Map::from_iter([
+                            ("class".into(), serde_json::Value::String("crashed".into())),
+                            ("reason".into(), serde_json::Value::String(reason.clone())),
+                        ]),
+                    );
                     self.inspect
                         .note_event(crate::inspect::TimelineEvent::Exit {
                             generation: self.generation,
@@ -709,6 +769,20 @@ impl Supervisor {
                                 ),
                             });
                         self.note_runtime_status("breaker_open", None, None);
+                        self.config.diag.event(
+                            "breaker",
+                            Some(self.generation),
+                            serde_json::Map::from_iter([
+                                ("event".into(), serde_json::Value::String("open".into())),
+                                ("crashes".into(), serde_json::Value::from(crashes.len())),
+                                (
+                                    "windowMs".into(),
+                                    serde_json::Value::from(
+                                        self.config.breaker_window.as_millis() as u64
+                                    ),
+                                ),
+                            ]),
+                        );
                         self.set_state(
                             State::Failed,
                             format!(

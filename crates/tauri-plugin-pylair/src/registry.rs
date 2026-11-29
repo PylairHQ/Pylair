@@ -94,7 +94,9 @@ pub(super) fn handle_emit_failure<R: Runtime>(
 ) {
     if app.get_webview_window(label).is_some() {
         if cfg!(debug_assertions) {
-            eprintln!("pylair: emit_to({label}) failed on a live window; keeping subscription");
+            crate::diag_eprintln!(
+                "pylair: emit_to({label}) failed on a live window; keeping subscription"
+            );
         }
     } else {
         reg.lock().unwrap().drop_label(label);

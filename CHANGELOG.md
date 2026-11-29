@@ -8,6 +8,26 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Release diagnostics, PR 1 (crate)
+
+- `tauri-plugin-pylair` now writes release diagnostics (decision 0015):
+  a bounded JSONL log under `<app_data_dir>/diagnostics/` in release and
+  dev builds alike, on by default. The host records runtime spawn,
+  lifecycle transitions, exit classification, restart accounting,
+  breaker events, health verdict changes, app component phase changes,
+  update events, and bounded redacted stderr - never call arguments,
+  return values, payloads, env values, tokens, or file contents. A
+  two-tier intake guarantees a stderr flood can never evict a lifecycle
+  record. Storage is byte-capped with rotation guarded by a stale-lock-
+  aware `writer.lock`, writer failures are swallowed after one console
+  note, and the watchdog's `upwatch.log` is imported into
+  `upwatch.jsonl` idempotently on the next boot. stderr lines pass a
+  conservative redactor (bearer tokens, PEM blocks, minisign signatures,
+  credential-named key=value pairs, emails, home paths, URLs truncated
+  to origin) unless `plugins.pylair.diagnostics.stderr` is set to `off`
+  or `full` in `tauri.conf.json`. Runtime attribution, the support
+  bundle, and the CLI reader land in later PRs.
+
 ## npm-v0.1.0-rc.38 (2026-11-28)
 
 ### Breaking

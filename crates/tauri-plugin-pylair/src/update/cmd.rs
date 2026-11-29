@@ -171,6 +171,7 @@ pub async fn python_update_download<R: Runtime>(
     app: AppHandle<R>,
     on_event: Channel<Value>,
 ) -> Result<(), ErrorObj> {
+    crate::diagnostics::update_event("update_download_start", serde_json::Map::new());
     let gate = gate(&app)?;
     let update = take_offer(&gate)?;
     let mut started = false;
@@ -196,6 +197,7 @@ pub async fn python_update_download<R: Runtime>(
         )
         .await
         .map_err(|e| err(codes::DOWNLOAD, e.to_string()))?;
+    crate::diagnostics::update_event("update_download_finish", serde_json::Map::new());
     *gate.downloaded.lock().unwrap() = Some(bytes);
     *gate.offer.lock().unwrap() = Some(update);
     Ok(())
@@ -323,6 +325,7 @@ fn spawn_watchdog(gate: &UpdateGate, p: &PendingFile) -> Result<(), ErrorObj> {
 /// returns (§1).
 #[tauri::command]
 pub async fn python_update_install<R: Runtime>(app: AppHandle<R>) -> Result<(), ErrorObj> {
+    crate::diagnostics::update_event("update_install_start", serde_json::Map::new());
     let gate = gate(&app)?;
     refuse_translocated()?;
     // §2: a per-machine install PROCEEDS — its NSIS installer prompts

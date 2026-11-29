@@ -262,6 +262,7 @@ pub(super) async fn spawn_child(
         // lossiness instead of inheriting the channel's. One atomic
         // load per line when the flag is off, nothing in release.
         let inspect = inspect.clone();
+        let diag = config.diag.clone();
         tokio::spawn(async move {
             let mut rdr = BufReader::with_capacity(16 * 1024, stderr);
             let mut lines = StderrLines::new();
@@ -272,6 +273,9 @@ pub(super) async fn spawn_child(
                         let n = b.len();
                         for line in lines.feed(b) {
                             inspect.note_stderr(generation, &line);
+                            // Diagnostics (0015): a bounded-queue push,
+                            // never file I/O on the drain task.
+                            diag.stderr_line(Some(generation), &line);
                             sink.push(line);
                         }
                         rdr.consume(n);
@@ -283,6 +287,7 @@ pub(super) async fn spawn_child(
             }
             if let Some(last) = lines.finish() {
                 inspect.note_stderr(generation, &last);
+                diag.stderr_line(Some(generation), &last);
                 sink.push(last);
             }
             sink.finish();

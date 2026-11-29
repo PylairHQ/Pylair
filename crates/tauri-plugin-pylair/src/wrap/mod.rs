@@ -471,7 +471,7 @@ pub(crate) fn open_external(url: &tauri::Url) {
     #[cfg(all(unix, not(target_os = "macos")))]
     let res = Command::new("xdg-open").arg(u).spawn();
     if let Err(e) = res {
-        eprintln!("pylair: could not open {u} in the system browser: {e}");
+        crate::diag_eprintln!("pylair: could not open {u} in the system browser: {e}");
     }
 }
 
@@ -514,7 +514,7 @@ pub(crate) fn install_window<R: Runtime>(
                 })
                 .build()?;
         }
-        _ => eprintln!(
+        _ => crate::diag_eprintln!(
             "pylair: window \"{WINDOW}\" is created by Tauri, so the download and \
              new-window hooks are not installed. Set \"create\": false on it in \
              tauri.conf.json (the wrap template does)."

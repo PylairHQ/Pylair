@@ -67,7 +67,7 @@ fn strip_dev_tracebacks_removes_spec_carried_value_and_inheritance() {
         spec.env_remove.iter().any(|k| k == "PYLAIR_DEV_TRACEBACKS"),
         "inherited value must be env_remove'd"
     );
-    // idempotent — a second pass must not duplicate the removal entry
+    // idempotent - a second pass must not duplicate the removal entry
     strip_dev_tracebacks(&mut spec);
     assert_eq!(
         spec.env_remove
@@ -82,7 +82,7 @@ fn strip_dev_tracebacks_removes_spec_carried_value_and_inheritance() {
 fn release_mode_spawn_drops_inherited_dev_tracebacks() {
     // The review scenario: a release app launched from a dev shell that
     // already exports PYLAIR_DEV_TRACEBACKS. env_remove semantics applied
-    // to a real child — the var must not reach the runtime's os.environ,
+    // to a real child - the var must not reach the runtime's os.environ,
     // which is also what isolated/warm workers inherit.
     use tauri_plugin_pylair::{release_spawn_spec, strip_dev_tracebacks};
     let res = std::env::temp_dir().join(format!("pylair-devtb-{}", std::process::id()));
@@ -136,4 +136,38 @@ fn strip_dev_runtime_status_removes_spec_carried_value_and_inheritance() {
             .count(),
         1
     );
+}
+
+/// Release diagnostics (decision 0015 section 5): on by default with no
+/// configuration, writing under `<app_data_dir>/diagnostics`. The spec
+/// relevant invariant here is that nothing in the release path disables
+/// them - the default config is active and the writer produces files
+/// for a bare app-data-style directory.
+#[test]
+fn diagnostics_default_on_and_write_under_app_data() {
+    use tauri_plugin_pylair::diagnostics::{diagnostics_dir, DiagnosticsConfig};
+    let cfg = DiagnosticsConfig::default();
+    assert!(cfg.enabled, "diagnostics are on by default");
+    let app_data = std::env::temp_dir().join(format!("pylair-relspec-diag-{}", std::process::id()));
+    let dir = diagnostics_dir(&app_data);
+    assert_eq!(dir, app_data.join("diagnostics"));
+    let (diag, fut) = tauri_plugin_pylair::diagnostics::start(dir.clone(), None, cfg);
+    assert!(diag.is_active(), "default-config writer is live");
+    diag.event("state", None, serde_json::Map::new());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async move {
+        let w = tokio::spawn(fut);
+        drop(diag);
+        w.await.unwrap();
+    });
+    let recs = tauri_plugin_pylair::diagnostics::reader::read_jsonl_file(&dir.join("events.jsonl"));
+    assert_eq!(
+        recs.len(),
+        1,
+        "record landed in the app-data diagnostics dir"
+    );
+    let _ = std::fs::remove_dir_all(&app_data);
 }

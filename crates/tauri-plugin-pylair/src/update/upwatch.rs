@@ -759,7 +759,9 @@ pub fn entry<R: tauri::Runtime>(ctx: &tauri::Context<R>) -> Option<i32> {
         .and_then(|u| u.get("pubkey"))
         .and_then(Value::as_str)
     else {
-        eprintln!("[pylair] update watchdog: no plugins.updater.pubkey in embedded config");
+        crate::diag_eprintln!(
+            "[pylair] update watchdog: no plugins.updater.pubkey in embedded config"
+        );
         return Some(2);
     };
     let verdict = run(&args, pubkey, &Hooks::default());

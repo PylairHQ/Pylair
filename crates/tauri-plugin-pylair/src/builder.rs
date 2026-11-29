@@ -59,6 +59,9 @@ pub struct Builder<R: Runtime = tauri::Wry> {
 #[serde(default, rename_all = "camelCase")]
 pub struct PluginConfig {
     pub update: UpdateKnobsConf,
+    /// Release diagnostics knobs (decision 0015 section 5). Absent means
+    /// the documented defaults: enabled, redacted stderr, 1 MiB shards.
+    pub diagnostics: Option<crate::diagnostics::DiagnosticsConfig>,
 }
 
 /// `plugins.pylair.update` — the watchdog knobs the gate copies into
@@ -71,6 +74,23 @@ pub struct UpdateKnobsConf {
     pub heartbeat_ms: Option<u64>,
     pub max_boots: Option<u64>,
     pub hard_cap_ms: Option<u64>,
+}
+
+/// Where release diagnostics live (decision 0015 section 5): the app's
+/// per-identifier data dir in release and dev alike, with the debug-only
+/// `PYLAIR_APP_DATA_DIR` override honored in debug builds — never in
+/// release, matching the spec.rs rule. A resolution failure falls back
+/// to the temp dir so diagnostics degrade instead of vanishing.
+fn diag_app_data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(p) = std::env::var_os("PYLAIR_APP_DATA_DIR") {
+        if !p.is_empty() {
+            return std::path::PathBuf::from(p);
+        }
+    }
+    app.path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("pylair-diagnostics-fallback"))
 }
 
 impl<R: Runtime> Builder<R> {
@@ -255,6 +275,31 @@ impl<R: Runtime> Builder<R> {
                     (None, Some(f)) => f(app)?,
                     (None, None) => self.spec.clone(),
                 };
+                // Release diagnostics (decision 0015): the writer starts
+                // before the supervisor so the first spawn is recorded.
+                // Dev writes to the same per-identifier app data dir the
+                // installed app uses; the debug-only PYLAIR_APP_DATA_DIR
+                // override is honored exactly as spec.rs documents.
+                let diag_cfg = _api
+                    .config()
+                    .as_ref()
+                    .and_then(|c| c.diagnostics.clone())
+                    .unwrap_or_default();
+                let (diag_cfg, clamp_notes) = diag_cfg.clamped();
+                let diag_dir = crate::diagnostics::diagnostics_dir(&diag_app_data_dir(app));
+                let updater_state = app
+                    .path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join(crate::update::STATE_SUBDIR));
+                let (diag, diag_task) =
+                    crate::diagnostics::start(diag_dir, updater_state, diag_cfg);
+                crate::diagnostics::set_note_diag(diag.clone());
+                for note in clamp_notes {
+                    crate::diag_eprintln!("pylair: diagnostics config: {note}");
+                }
+                config.diag = diag.clone();
+                tauri::async_runtime::spawn(diag_task);
                 let (ev_tx, mut ev_rx) = crate::eventbus::pair(256);
                 // setup runs on the main thread with no reactor entered —
                 // spawn the actor via tauri's runtime, not bare tokio::spawn.
@@ -377,7 +422,7 @@ impl<R: Runtime> Builder<R> {
                             .inner_size(1100.0, 700.0)
                             .build()
                             {
-                                eprintln!("pylair: inspector window failed: {e}");
+                                crate::diag_eprintln!("pylair: inspector window failed: {e}");
                             }
                         });
                     }
@@ -385,7 +430,9 @@ impl<R: Runtime> Builder<R> {
                         let (app, ui) = (app.clone(), st.0.clone());
                         tauri::async_runtime::spawn(async move {
                             if let Err(e) = wrap::install_window(&app, &ui) {
-                                eprintln!("pylair: wrap mode could not build the window: {e}");
+                                crate::diag_eprintln!(
+                                    "pylair: wrap mode could not build the window: {e}"
+                                );
                                 app.exit(1);
                             }
                         });
@@ -400,7 +447,7 @@ impl<R: Runtime> Builder<R> {
                             )
                             .build()
                             {
-                                eprintln!("self-test win-b creation failed: {e}");
+                                crate::diag_eprintln!("self-test win-b creation failed: {e}");
                             }
                         });
                     }

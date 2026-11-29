@@ -406,6 +406,11 @@ pub struct SupervisorConfig {
     /// Concurrency/queue/buffer ceilings (RC.8A). Validated and logged at
     /// supervisor start.
     pub limits: Limits,
+    /// Release diagnostics producer (decision 0015). Set by the plugin
+    /// builder from `plugins.pylair.diagnostics`; the no-op form in
+    /// tests and embedder-built configs costs nothing.
+    #[doc(hidden)]
+    pub diag: crate::diagnostics::Diag,
 }
 
 impl Default for SupervisorConfig {
@@ -438,6 +443,7 @@ impl Default for SupervisorConfig {
             blob_root: None,
             blob_limits: None,
             limits: Limits::default(),
+            diag: crate::diagnostics::Diag::disabled(),
         }
     }
 }

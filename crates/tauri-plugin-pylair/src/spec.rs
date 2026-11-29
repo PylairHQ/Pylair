@@ -96,7 +96,7 @@ fn set_binaries_release_env(spec: &mut SpawnSpec, resources: &Path) {
         Ok(Some(e)) => e,
         Ok(None) => return,
         Err(e) => {
-            eprintln!("pylair: {e}; PYLAIR_BINARIES left unset");
+            crate::diag_eprintln!("pylair: {e}; PYLAIR_BINARIES left unset");
             return;
         }
     };
@@ -104,7 +104,7 @@ fn set_binaries_release_env(spec: &mut SpawnSpec, resources: &Path) {
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()));
     let map = bin::resolve_release_entries(&entries, exe_dir.as_deref(), &payload_dir, |name| {
-        eprintln!("pylair: binary {name:?} declared in binaries.json but not found; omitted from PYLAIR_BINARIES");
+        crate::diag_eprintln!("pylair: binary {name:?} declared in binaries.json but not found; omitted from PYLAIR_BINARIES");
     });
     if !map.is_empty() {
         spec.env
@@ -132,12 +132,12 @@ pub fn set_binaries_debug_env(spec: &mut SpawnSpec, env: impl Fn(&str) -> Option
         Ok(Some(e)) => e,
         Ok(None) => return,
         Err(e) => {
-            eprintln!("pylair: {e}; PYLAIR_BINARIES left unset");
+            crate::diag_eprintln!("pylair: {e}; PYLAIR_BINARIES left unset");
             return;
         }
     };
     let map = bin::resolve_dev_entries(&entries, &dir, |name| {
-        eprintln!("pylair: binary {name:?} declared in binaries.json but not found; omitted from PYLAIR_BINARIES");
+        crate::diag_eprintln!("pylair: binary {name:?} declared in binaries.json but not found; omitted from PYLAIR_BINARIES");
     });
     if !map.is_empty() {
         spec.env
@@ -231,12 +231,14 @@ pub(super) fn set_app_data_dir_env(
         // \\?\ prefix in os.environ surprises Python path code.
         Ok(d) => dunce::simplified(&d).to_path_buf(),
         Err(e) => {
-            eprintln!("pylair: app_data_dir() failed ({e}); PYLAIR_APP_DATA_DIR left unset");
+            crate::diag_eprintln!(
+                "pylair: app_data_dir() failed ({e}); PYLAIR_APP_DATA_DIR left unset"
+            );
             return;
         }
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!(
+        crate::diag_eprintln!(
             "pylair: could not create app data dir {} ({e}); PYLAIR_APP_DATA_DIR left unset",
             dir.display()
         );

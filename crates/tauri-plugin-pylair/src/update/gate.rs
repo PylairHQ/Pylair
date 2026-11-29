@@ -192,8 +192,9 @@ impl UpdateGate {
     fn note_boot(&self) {
         if let Some(p) = read_pending(&self.dir) {
             if p.to == self.version {
+                crate::diagnostics::update_kv("update_boot", "version", p.to.clone());
                 if let Err(e) = write_boot_marker(&self.dir, &p, std::process::id()) {
-                    eprintln!("[pylair] update: boot marker write failed: {e}");
+                    crate::diag_eprintln!("[pylair] update: boot marker write failed: {e}");
                 }
             }
         }
@@ -273,8 +274,9 @@ impl UpdateGate {
         if phase == "failed" {
             if let Some(p) = read_pending(&self.dir) {
                 if p.to == self.version {
+                    crate::diagnostics::update_kv("update_failed", "component", name.to_string());
                     if let Err(e) = write_failed_marker(&self.dir, &p, name) {
-                        eprintln!("[pylair] update: failed marker write failed: {e}");
+                        crate::diag_eprintln!("[pylair] update: failed marker write failed: {e}");
                     }
                 }
             }
@@ -330,7 +332,7 @@ impl UpdateGate {
             }
         }
         if let Err(e) = write_progress(&self.dir, &p, ago) {
-            eprintln!("[pylair] update: progress write failed: {e}");
+            crate::diag_eprintln!("[pylair] update: progress write failed: {e}");
             return false;
         }
         // Record only on success: a failed write never moved the
@@ -350,8 +352,9 @@ impl UpdateGate {
         if p.to != self.version {
             return;
         }
+        crate::diagnostics::update_event("update_ready", serde_json::Map::new());
         if let Err(e) = write_ready_marker(&self.dir, &p) {
-            eprintln!("[pylair] update: ready marker write failed: {e}");
+            crate::diag_eprintln!("[pylair] update: ready marker write failed: {e}");
         }
     }
 

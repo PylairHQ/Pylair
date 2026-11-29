@@ -472,7 +472,7 @@ pub(super) fn start<R: Runtime>(ui: Arc<Ui<R>>, marker: String) {
                 0
             }
             Err((code, why)) => {
-                eprintln!("wrap-self-test: FAILED ({code}): {why}");
+                crate::diag_eprintln!("wrap-self-test: FAILED ({code}): {why}");
                 code
             }
         };

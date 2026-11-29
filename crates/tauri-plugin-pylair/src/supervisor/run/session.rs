@@ -390,7 +390,10 @@ impl Drop for Session<'_> {
             h.end_generation(self.sup.config.kind, self.sup.config.missed_pongs_to_kill)
         };
         if let Some(payload) = health_ev {
-            self.sup.events.emit(RuntimeEvent::HealthChanged(payload));
+            self.sup
+                .events
+                .emit(RuntimeEvent::HealthChanged(payload.clone()));
+            record_health_change(&self.sup.config.diag, self.sup.generation, &payload);
         }
         // Blob lifetime ends with the generation (decision 0010 §6): the
         // registry empties and the dir is deleted wholesale. Every exit
@@ -406,6 +409,37 @@ impl Drop for Session<'_> {
             }
         }
     }
+}
+
+/// Diagnostics (0015): a health verdict change, recorded once per change.
+/// Payload shape is `{version, generation, liveness}` — the verdicts are
+/// copied out without progress ticks or timestamps.
+fn record_health_change(
+    diag: &crate::diagnostics::Diag,
+    generation: u64,
+    payload: &serde_json::Value,
+) {
+    let mut fields = serde_json::Map::new();
+    if let Some(l) = payload.get("liveness") {
+        fields.insert("liveness".into(), l.clone());
+    }
+    diag.event("health", Some(generation), fields);
+}
+
+/// Diagnostics (0015): an app component phase change (decision 0007),
+/// phase transitions only — progress is poll-only and never logged.
+fn record_app_change(
+    diag: &crate::diagnostics::Diag,
+    generation: u64,
+    payload: &serde_json::Value,
+) {
+    let mut fields = serde_json::Map::new();
+    for key in ["name", "phase"] {
+        if let Some(v) = payload.get(key) {
+            fields.insert(key.into(), v.clone());
+        }
+    }
+    diag.event("app_component", Some(generation), fields);
 }
 
 impl Session<'_> {
@@ -428,7 +462,10 @@ impl Session<'_> {
             )
         };
         if let Some(payload) = health_ev {
-            self.sup.events.emit(RuntimeEvent::HealthChanged(payload));
+            self.sup
+                .events
+                .emit(RuntimeEvent::HealthChanged(payload.clone()));
+            record_health_change(&self.sup.config.diag, self.sup.generation, &payload);
         }
         if pongs_outstanding >= self.sup.config.missed_pongs_to_kill {
             self.sup.set_state(
@@ -672,7 +709,14 @@ impl Session<'_> {
                             self.sup.inspect.note_event(ev);
                         }
                         if let Some(payload) = health_ev {
-                            self.sup.events.emit(RuntimeEvent::HealthChanged(payload));
+                            self.sup
+                                .events
+                                .emit(RuntimeEvent::HealthChanged(payload.clone()));
+                            record_health_change(
+                                &self.sup.config.diag,
+                                self.sup.generation,
+                                &payload,
+                            );
                         }
                         match classify_pong(stale, self.sup.config.loop_stall_kill) {
                             PongVerdict::StallKill => {
@@ -871,7 +915,10 @@ impl Session<'_> {
                             _ => None,
                         };
                         if let Some(payload) = ev {
-                            self.sup.events.emit(RuntimeEvent::AppChanged(payload));
+                            self.sup
+                                .events
+                                .emit(RuntimeEvent::AppChanged(payload.clone()));
+                            record_app_change(&self.sup.config.diag, self.sup.generation, &payload);
                         }
                     }
                     "blob.register" => {

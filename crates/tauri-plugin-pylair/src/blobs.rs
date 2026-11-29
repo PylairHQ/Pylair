@@ -389,12 +389,14 @@ impl BlobRegistry {
         let root = match app_cache_dir {
             Ok(d) => dunce::simplified(&d).to_path_buf().join(BLOB_ROOT_NAME),
             Err(e) => {
-                eprintln!("pylair: app_cache_dir() failed ({e}); PYLAIR_BLOB_DIR left unset");
+                crate::diag_eprintln!(
+                    "pylair: app_cache_dir() failed ({e}); PYLAIR_BLOB_DIR left unset"
+                );
                 return None;
             }
         };
         if let Err(e) = std::fs::create_dir_all(&root) {
-            eprintln!(
+            crate::diag_eprintln!(
                 "pylair: could not create blob root {} ({e}); PYLAIR_BLOB_DIR left unset",
                 root.display()
             );
