@@ -746,7 +746,7 @@ mod tests {
     fn stale_lock_is_taken_over() {
         let dir = tmp("lock");
         fs::write(dir.join(EVENTS_FILE), "old\n").unwrap();
-        fs::write(dir.join(LOCK_FILE), "{\"pid\":1}").unwrap();
+        fs::write(dir.join(LOCK_FILE), "{\"pid\":1073741824}").unwrap();
         assert!(try_rotate(&dir, 1).unwrap());
         assert!(dir.join("events.1.jsonl").exists());
         assert!(!dir.join(LOCK_FILE).exists());
