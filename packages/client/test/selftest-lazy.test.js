@@ -206,6 +206,9 @@ function runtimeBridge(denyProbe = { viaCall: DENIED, viaRaw: DENIED }, fixture 
     listens,
     async invoke(cmd, args) {
       calls.push({ cmd, args });
+      if (cmd === "plugin:pylair|python_diagnostics_bundle") {
+        return "/data/diagnostics/pylair-support-20260101-010203.json";
+      }
       if (cmd === "plugin:pylair|python_cancel") {
         cancelHooks.get(args.task)?.();
         // A cancelled warm sleep acknowledges per platform: POSIX's
@@ -504,6 +507,7 @@ test("flag set, real dist: dispatches to the owner role and reports its verdict"
     "cancel",
     "window-fairness",
     "health",
+    "support-bundle",
     "app-readiness",
     "warm-workers",
     "models",

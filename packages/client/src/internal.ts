@@ -20,6 +20,8 @@ export const CMD = {
   retry: "plugin:pylair|python_retry",
   state: "plugin:pylair|python_state",
   health: "plugin:pylair|python_health",
+  diagnosticsBundle: "plugin:pylair|python_diagnostics_bundle",
+  diagnosticsReveal: "plugin:pylair|python_diagnostics_reveal",
   shutdown: "plugin:pylair|python_shutdown",
   updateCheck: "plugin:pylair|python_update_check",
   updateDownload: "plugin:pylair|python_update_download",

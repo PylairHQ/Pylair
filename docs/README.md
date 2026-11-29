@@ -33,6 +33,8 @@ sequence for newcomers, beginning with [your first app](learn/01-first-app.md).
   the cancellation ownership rules.
 - [inspector.md](inspector.md): `pylair dev --inspect` — the dev-only
   live inspector window: per-call latency, verdicts and pool status.
+- [diagnostics.md](diagnostics.md): local release diagnostics and
+  user-controlled support bundles.
 - [updates.md](updates.md): opt-in auto-update — signed artifacts, the
   rollback watchdog, `pylair keys`/`update` and app-side checks.
 - [upgrading.md](upgrading.md): how versioning works across the three

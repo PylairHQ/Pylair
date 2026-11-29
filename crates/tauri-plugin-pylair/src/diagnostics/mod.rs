@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{oneshot, Notify};
 
+pub mod bundle;
+pub mod hidden;
 pub mod redact;
 
 pub const EVENTS_FILE: &str = "events.jsonl";
@@ -172,6 +174,9 @@ struct Shared {
     /// bookkeeping for the fan-out path, bounded independently of the
     /// decision-0015 fatal-mirror time-window dedupe in the supervisor.
     runtime_stderr_marks: Mutex<std::collections::VecDeque<(Option<u64>, String)>>,
+    dir: PathBuf,
+    app_data_dir: PathBuf,
+    session_bundles: Mutex<HashSet<PathBuf>>,
 }
 
 /// Cloneable producer handle. It never touches the filesystem.
@@ -193,6 +198,7 @@ pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, 
     let enabled = config.enabled;
     let stderr = config.stderr;
     let app_events = config.app_events;
+    let dir = app_data_dir.join("diagnostics");
     let shared = Arc::new(Shared {
         intake: Mutex::new(Intake::default()),
         notify: Notify::new(),
@@ -203,8 +209,10 @@ pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, 
         stderr,
         app_events,
         runtime_stderr_marks: Mutex::new(std::collections::VecDeque::new()),
+        dir: dir.clone(),
+        app_data_dir: app_data_dir.clone(),
+        session_bundles: Mutex::new(HashSet::new()),
     });
-    let dir = app_data_dir.join("diagnostics");
     (
         Diagnostics {
             shared: shared.clone(),
@@ -396,6 +404,73 @@ impl Diagnostics {
         intake.queue.push_back(item);
         drop(intake);
         self.shared.notify.notify_one();
+    }
+
+    /// The diagnostics directory this handle writes to.
+    pub fn dir(&self) -> PathBuf {
+        self.shared.dir.clone()
+    }
+
+    /// The app's data directory, parent of the diagnostics directory.
+    pub fn app_data_dir(&self) -> PathBuf {
+        self.shared.app_data_dir.clone()
+    }
+
+    /// Storage-time stderr redaction mode from configuration.
+    pub fn stderr_mode(&self) -> StderrMode {
+        self.shared.stderr
+    }
+
+    /// Remember a bundle path created by this host process. reveal() is
+    /// deliberately limited to this set.
+    pub fn remember_bundle(&self, path: &Path) {
+        let normalized = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.shared
+            .session_bundles
+            .lock()
+            .unwrap()
+            .insert(normalized);
+    }
+
+    /// Whether path is one of the bundle files created by this host process.
+    pub fn is_session_bundle(&self, path: &Path) -> bool {
+        let normalized = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let set = self.shared.session_bundles.lock().unwrap();
+        if set.contains(&normalized) {
+            return true;
+        }
+        #[cfg(windows)]
+        {
+            let needle = normalized.to_string_lossy().to_lowercase();
+            set.iter()
+                .any(|p| p.to_string_lossy().to_lowercase() == needle)
+        }
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// The one evidence line allowed when routine diagnostics are disabled:
+    /// a failed export attempt itself. This append is best-effort and local.
+    pub fn export_error_evidence(&self, message: &str) {
+        let seq = self.shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let record = serde_json::json!({
+            "v": 1,
+            "at": bundle::rfc3339_now(),
+            "source": "host",
+            "kind": "diagnostics",
+            "seq": seq,
+            "event": "export_error",
+            "message": redact::redact(message),
+        });
+        if let Ok(mut line) = serde_json::to_string(&record) {
+            line.push('\n');
+            let _ = std::fs::create_dir_all(&self.shared.dir);
+            let _ = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.shared.dir.join(EVENTS_FILE))
+                .and_then(|mut f| f.write_all(line.as_bytes()));
+        }
     }
 
     pub async fn flush(&self) {
@@ -1103,5 +1178,22 @@ mod tests {
         d.shutdown().await;
         writer.await.unwrap();
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn reveal_registration_refuses_paths_the_host_did_not_create() {
+        let dir = tmp("reveal-gate");
+        let (d, _writer) = start(dir, DiagnosticsConfig::default());
+        let foreign =
+            std::env::temp_dir().join(format!("pylair-foreign-{}-reveal.json", std::process::id()));
+        fs::write(&foreign, "{}").unwrap();
+        assert!(!d.is_session_bundle(&foreign));
+        let owned =
+            std::env::temp_dir().join(format!("pylair-owned-{}-reveal.json", std::process::id()));
+        fs::write(&owned, "{}").unwrap();
+        d.remember_bundle(&owned);
+        assert!(d.is_session_bundle(&owned));
+        assert!(!d.is_session_bundle(&foreign));
+        let _ = fs::remove_file(foreign);
+        let _ = fs::remove_file(owned);
     }
 }

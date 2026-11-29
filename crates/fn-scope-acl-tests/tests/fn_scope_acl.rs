@@ -586,3 +586,20 @@ fn a_command_deny_applies_to_the_whole_origin_not_per_window() {
         "commands the deny does not name are still allowed"
     );
 }
+
+// ---- diagnostics support bundle --------------------------------------------
+
+#[test]
+fn the_support_bundle_command_is_not_part_of_the_default_permission_set() {
+    let fx = fixture(&["open"]);
+    let w = fx.win("open");
+    let err = invoke(w, "python_diagnostics_bundle", json!({ "saveAs": false }))
+        .expect_err("the sensitive bundle command requires its explicit permission");
+    // Tauri's ACL refuses before the plugin handler runs. The exact wording
+    // is Tauri-owned; the stable part is the command name in the refusal.
+    let text = err.to_string();
+    assert!(
+        text.contains("python_diagnostics_bundle"),
+        "unexpected refusal: {text}"
+    );
+}

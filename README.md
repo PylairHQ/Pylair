@@ -182,6 +182,8 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   [cancellation semantics](docs/cancellation.md),
   [codegen](docs/codegen.md), [packaging and installers](docs/build.md)
   and the [wrap guide](docs/wrap.md).
+- Diagnostics and support bundles: [docs/diagnostics.md](docs/diagnostics.md)
+  - local-only evidence, explicit permissions, no automatic upload.
 - Auto-update: [docs/updates.md](docs/updates.md) — signed updates with a
   readiness-gated rollback watchdog (decision 0011).
 - Upgrading an app to a newer RC: [docs/upgrading.md](docs/upgrading.md)

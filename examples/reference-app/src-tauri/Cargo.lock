@@ -3169,6 +3169,7 @@ dependencies = [
  "async-trait",
  "dunce",
  "libc",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

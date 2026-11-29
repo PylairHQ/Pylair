@@ -128,6 +128,58 @@ Denies the python_cancel command without any pre-configured scope.
 <tr>
 <td>
 
+`pylair:allow-python-diagnostics-bundle`
+
+</td>
+<td>
+
+Enables the python_diagnostics_bundle command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`pylair:deny-python-diagnostics-bundle`
+
+</td>
+<td>
+
+Denies the python_diagnostics_bundle command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`pylair:allow-python-diagnostics-reveal`
+
+</td>
+<td>
+
+Enables the python_diagnostics_reveal command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`pylair:deny-python-diagnostics-reveal`
+
+</td>
+<td>
+
+Denies the python_diagnostics_reveal command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `pylair:allow-python-grant-credit`
 
 </td>

@@ -343,6 +343,30 @@
           "markdownDescription": "Denies the python_cancel command without any pre-configured scope."
         },
         {
+          "description": "Enables the python_diagnostics_bundle command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-python-diagnostics-bundle",
+          "markdownDescription": "Enables the python_diagnostics_bundle command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the python_diagnostics_bundle command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-python-diagnostics-bundle",
+          "markdownDescription": "Denies the python_diagnostics_bundle command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the python_diagnostics_reveal command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-python-diagnostics-reveal",
+          "markdownDescription": "Enables the python_diagnostics_reveal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the python_diagnostics_reveal command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-python-diagnostics-reveal",
+          "markdownDescription": "Denies the python_diagnostics_reveal command without any pre-configured scope."
+        },
+        {
           "description": "Enables the python_grant_credit command without any pre-configured scope.",
           "type": "string",
           "const": "allow-python-grant-credit",
