@@ -326,11 +326,8 @@ async fn health_verdict_changes_recorded_once_not_per_tick() {
     // ping interval is short so several ticks pass. Health records must
     // appear only when a verdict CHANGES - never one per tick.
     let dir = tempdir("healthdedupe");
-    let (diag, fut) = tauri_plugin_pylair::diagnostics::start(
-        dir.clone(),
-        None,
-        DiagnosticsConfig::default(),
-    );
+    let (diag, fut) =
+        tauri_plugin_pylair::diagnostics::start(dir.clone(), None, DiagnosticsConfig::default());
     let writer = tokio::spawn(fut);
     let (ev_tx, _ev_rx) = event_pair(256);
     let mut cfg = config_with_diag(diag.clone());
