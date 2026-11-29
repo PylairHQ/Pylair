@@ -32,6 +32,6 @@
   },
   "dependencies": {
     "smol-toml": "1.9.1",
-    "tar": "7.5.22"
+    "tar": "7.5.23"
   }
 }
