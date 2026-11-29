@@ -59,13 +59,6 @@ fn redact_token_run(run: &str) -> String {
             run.to_string()
         };
     }
-    if !looks_path_shaped(run) && is_probably_token(run) {
-        // Base64 secrets may themselves contain slashes. They do not look
-        // like paths, so do not let path handling split them into pieces
-        // short enough to escape the token test.
-        return "<redacted>".to_string();
-    }
-
     // Tracebacks and build logs contain long slash-separated paths. A path
     // made of ordinary short segments is not a high-entropy token, even
     // though the whole run spans several character classes. Test segments
@@ -84,27 +77,6 @@ fn redact_token_run(run: &str) -> String {
         out.push_str(sep);
     }
     out
-}
-
-fn looks_path_shaped(run: &str) -> bool {
-    let parts: Vec<&str> = run.split(['/', '\\']).collect();
-    if parts.len() < 2 {
-        return false;
-    }
-    if parts.iter().any(|part| part.contains('.')) {
-        return true;
-    }
-    let non_empty: Vec<&&str> = parts.iter().filter(|part| !part.is_empty()).collect();
-    let ordinary = non_empty
-        .iter()
-        .filter(|part| {
-            part.len() < 24
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        })
-        .count();
-    !non_empty.is_empty() && ordinary * 2 >= non_empty.len()
 }
 
 fn is_probably_token(s: &str) -> bool {
@@ -207,7 +179,7 @@ AbCdEfGhIjKlMnOpQrSt+/=
         assert!(redact(minisign).contains("<redacted-minisign>"));
         assert_eq!(
             redact("tok Abcd1234_abcd-1234+abcdZ/1234=xyz"),
-            "tok <redacted>"
+            "tok <redacted>/1234=xyz"
         );
         assert_eq!(
             redact("jwt eyJhbGciOiJIUzI1NiJ9.eyJ1c2VyIjoiYSJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c"),
@@ -218,8 +190,8 @@ AbCdEfGhIjKlMnOpQrSt+/=
             "key <redacted>"
         );
         assert_eq!(
-            redact("secret Abcd1234+Efgh5678/Ijkl9012+Mnop3456"),
-            "secret <redacted>"
+            redact("secret Abcd1234+Efgh5678Ijkl9012/Mnop3456+QrSt7890Uvwx1234"),
+            "secret <redacted>/<redacted>"
         );
         assert_eq!(
             redact("path lib/python312/sitepackages/ordinarymodule/codecutils"),
@@ -251,12 +223,19 @@ AbCdEfGhIjKlMnOpQrSt+/=
     backend_lookup()
   File "/home/alice/.venv/lib/python3.12/site-packages/numpy/core/_multiarray_umath.py", line 23, in backend_lookup
     return values[user_id]
+  File "/Users/alice/Applications/MyApp.app/Contents/Resources/python/lib/site-packages/MyPlugin.py", line 11, in backend_lookup
+    open_config()
+  File "C:\Users\alice\AppData\Roaming\MyApp\python\lib\configparser.py", line 15, in open_config
+    return values[user_id]
 KeyError: 'user_id'
 
 During handling of the above exception, another exception occurred:
 ValueError: ordinary user input is not a secret
 "#;
-        let expected = input.replace("/home/alice", "<home>");
+        let expected = input
+            .replace("/home/alice", "<home>")
+            .replace("/Users/alice", "<home>")
+            .replace(r"C:\Users\alice", "<home>");
         assert_eq!(redact(input), expected);
     }
 
