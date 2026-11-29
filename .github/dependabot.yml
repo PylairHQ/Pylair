@@ -32,12 +32,16 @@ updates:
       - dependency-name: "wry"
       - dependency-name: "tao"
     groups:
-      minor-patch:
+      # Group cargo patches only. For 0.x crates a "minor" bump can be a
+      # breaking release (sha2 0.10 -> 0.11, base64 0.22 -> 0.23,
+      # windows-sys 0.59 -> 0.61), but Dependabot classifies it as a semver
+      # minor; ungrouped minors fail in their own PRs instead of blocking
+      # safe patches every week.
+      patch:
         applies-to: version-updates
         patterns:
           - "*"
         update-types:
-          - "minor"
           - "patch"
 
   # Dependabot's root workspace discovery still reaches release-pinned
