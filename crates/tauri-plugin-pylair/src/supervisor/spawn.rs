@@ -27,7 +27,7 @@ use super::platform_windows::{
     assign_to_job_object, child_creation_flags, monitor_child, resume_main_thread,
 };
 use super::run::{ChildIo, ChildReadErr};
-use super::stderr::{StderrLines, StderrSink};
+use super::stderr::{FatalMirrorDedupe, StderrLines, StderrSink};
 use super::wire::Ctrl;
 use crate::protocol::InMsg;
 use crate::transport::Transport;
@@ -51,6 +51,7 @@ pub(super) async fn spawn_child(
     // channel ever sees them (docs/inspector.md). Inert in release.
     inspect: &crate::inspect::InspectRef,
     generation: u64,
+    dedupe: &FatalMirrorDedupe,
     #[cfg(target_os = "linux")] pdeath_anchor: &mut Option<PdeathAnchor>,
 ) -> io::Result<ChildIo> {
     // Simplify a canonicalized (Windows \\?\-prefixed) program path so the
@@ -262,6 +263,7 @@ pub(super) async fn spawn_child(
         // lossiness instead of inheriting the channel's. One atomic
         // load per line when the flag is off, nothing in release.
         let inspect = inspect.clone();
+        let dedupe = dedupe.clone();
         tokio::spawn(async move {
             let mut rdr = BufReader::with_capacity(16 * 1024, stderr);
             let mut lines = StderrLines::new();
@@ -271,8 +273,10 @@ pub(super) async fn spawn_child(
                     Ok(b) => {
                         let n = b.len();
                         for line in lines.feed(b) {
-                            inspect.note_stderr(generation, &line);
-                            sink.push(line);
+                            if !dedupe.suppress_fd(generation, &line) {
+                                inspect.note_stderr(generation, &line);
+                                sink.push(line);
+                            }
                         }
                         rdr.consume(n);
                     }
@@ -282,8 +286,10 @@ pub(super) async fn spawn_child(
                 }
             }
             if let Some(last) = lines.finish() {
-                inspect.note_stderr(generation, &last);
-                sink.push(last);
+                if !dedupe.suppress_fd(generation, &last) {
+                    inspect.note_stderr(generation, &last);
+                    sink.push(last);
+                }
             }
             sink.finish();
         });

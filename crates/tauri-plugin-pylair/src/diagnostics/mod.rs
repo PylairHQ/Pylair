@@ -165,6 +165,13 @@ struct Shared {
     failure_reported: AtomicBool,
     enabled: bool,
     stderr: StderrMode,
+    app_events: bool,
+    /// Runtime-relayed lines already recorded before their plain fan-out
+    /// event reaches the builder pump. The pump consumes one mark so the
+    /// same line is not written again as an unattributed fd line. This is
+    /// bookkeeping for the fan-out path, bounded independently of the
+    /// decision-0015 fatal-mirror time-window dedupe in the supervisor.
+    runtime_stderr_marks: Mutex<std::collections::VecDeque<(Option<u64>, String)>>,
 }
 
 /// Cloneable producer handle. It never touches the filesystem.
@@ -185,6 +192,7 @@ pub struct DiagnosticsWriter {
 pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, DiagnosticsWriter) {
     let enabled = config.enabled;
     let stderr = config.stderr;
+    let app_events = config.app_events;
     let shared = Arc::new(Shared {
         intake: Mutex::new(Intake::default()),
         notify: Notify::new(),
@@ -193,6 +201,8 @@ pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, 
         failure_reported: AtomicBool::new(false),
         enabled,
         stderr,
+        app_events,
+        runtime_stderr_marks: Mutex::new(std::collections::VecDeque::new()),
     });
     let dir = app_data_dir.join("diagnostics");
     (
@@ -292,8 +302,47 @@ impl Diagnostics {
     }
 
     /// Bounded stderr tier. A full queue evicts the oldest stderr record,
-    /// never a control record.
+    /// never a control record. This is the host-observed fd form.
     pub fn stderr(&self, generation: Option<u64>, line: &str) {
+        let mut marks = self.shared.runtime_stderr_marks.lock().unwrap();
+        if let Some(pos) = marks
+            .iter()
+            .position(|(g, l)| *g == generation && l == line)
+        {
+            marks.remove(pos);
+            return;
+        }
+        drop(marks);
+        self.stderr_record("host", generation, line, None, "stderr");
+    }
+
+    /// Runtime-relayed Python stderr. A call id supplied by the runtime's
+    /// contextvars is the only `certain` attribution; everything else stays
+    /// honestly unattributed.
+    pub fn stderr_runtime(&self, generation: Option<u64>, line: &str, call_id: Option<u64>) {
+        let mut marks = self.shared.runtime_stderr_marks.lock().unwrap();
+        if marks.len() >= 1024 {
+            marks.pop_front();
+        }
+        marks.push_back((generation, line.to_string()));
+        drop(marks);
+        self.stderr_record("runtime", generation, line, call_id, "stderr");
+    }
+
+    /// A call-boundary exception traceback. It is diagnostic evidence only:
+    /// never the visible stderr fan-out, dev terminal, or inspector stderr pane.
+    pub fn exception(&self, generation: Option<u64>, line: &str, call_id: Option<u64>) {
+        self.stderr_record("runtime", generation, line, call_id, "exception");
+    }
+
+    fn stderr_record(
+        &self,
+        source: &str,
+        generation: Option<u64>,
+        line: &str,
+        call_id: Option<u64>,
+        kind: &str,
+    ) {
         if !self.shared.enabled || self.shared.stderr == StderrMode::Off {
             return;
         }
@@ -302,15 +351,30 @@ impl Diagnostics {
         } else {
             line.to_string()
         };
+        let mut fields = json!({
+            "line": line,
+            "attribution": if call_id.is_some() { "certain" } else { "unattributed" },
+        });
+        if let Some(id) = call_id {
+            fields["call_id"] = json!(id);
+        }
         let seq = self.shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let line = object_with_fields(
-            seq,
-            "host",
-            "stderr",
-            generation,
-            json!({"line": line, "attribution": "unattributed"}),
-        );
+        let line = object_with_fields(seq, source, kind, generation, fields);
         self.push(Item::Record { line, stderr: true });
+    }
+
+    /// An app-defined diagnostic event. `appEvents` gates exactly this
+    /// source; host lifecycle and stderr recording are unaffected.
+    pub fn app_event(&self, generation: Option<u64>, name: &str, fields: &Value) {
+        if !self.shared.enabled || !self.shared.app_events {
+            return;
+        }
+        self.record(
+            "app",
+            "diagnostic",
+            generation,
+            json!({"name": name, "fields": fields}),
+        );
     }
 
     fn push(&self, item: Item) {
@@ -941,6 +1005,30 @@ mod tests {
         assert!(d.failure_count() >= 1);
         d.shutdown().await;
         writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn app_events_are_gated_by_config_and_runtime_stderr_is_certain() {
+        let dir = tmp("app-events");
+        let (d, w) = start(
+            dir.clone(),
+            DiagnosticsConfig {
+                app_events: false,
+                ..Default::default()
+            },
+        );
+        let writer = tokio::spawn(w.run());
+        d.app_event(Some(1), "model.load", &json!({"ok": true}));
+        d.stderr_runtime(Some(1), "runtime line", Some(42));
+        d.shutdown().await;
+        writer.await.unwrap();
+        let rows = read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["kind"], "stderr");
+        assert_eq!(rows[0]["source"], "runtime");
+        assert_eq!(rows[0]["attribution"], "certain");
+        assert_eq!(rows[0]["call_id"], 42);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

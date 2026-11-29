@@ -20,7 +20,7 @@ import time
 import traceback
 from typing import Any
 
-from pylair import _json, _readiness
+from pylair import _diag, _json, _readiness
 from pylair import _protocol as proto
 from pylair._expose import exposed_functions, exposes_manifest
 from pylair._tasks import MAX_STREAM_CREDIT, TaskRegistry
@@ -67,7 +67,9 @@ OUT_MAX_BYTES = int(os.environ.get("PYLAIR_OUT_MAX_BYTES", str(64 * 1024 * 1024)
 IN_MAX = int(os.environ.get("PYLAIR_IN_MAX", "4096"))
 # Requests and notifications that must reach dispatch even under a data
 # flood. `ping` never reaches the queue - it is answered in the reader.
-_CONTROL_METHODS = frozenset({"cancel", "stream.credit", "shutdown"})
+_CONTROL_METHODS = frozenset(
+    {"cancel", "stream.credit", "shutdown", "host.capabilities"}
+)
 
 
 def _log(msg: str) -> None:
@@ -91,6 +93,8 @@ class _BoundedOut:
 
     def __init__(self, max_frames: int, max_bytes: int) -> None:
         self._items: collections.deque[Any] = collections.deque()
+        self._diag = _diag.LossyDiagQueue()
+        self._closed = False
         self._bytes = 0
         self._max_frames = max_frames
         self._max_bytes = max_bytes
@@ -110,20 +114,58 @@ class _BoundedOut:
             self._bytes += n
             self._cond.notify()
 
-    def close(self) -> None:
-        # The _STOP sentinel bypasses the caps: shutdown must always be
-        # deliverable, even on a full queue.
+    def put_diag_nowait(self, body: bytes, *, counts_stderr: bool) -> None:
+        """Enqueue an already-serialized diagnostic frame at lowest priority.
+
+        Diagnostics have their own 512-entry lossy bound and deliberately do
+        not count toward the outbound host-not-draining tripwire.
+        """
         with self._cond:
-            self._items.append(_STOP)
+            self._diag.push(body, counts_stderr=counts_stderr)
+            self._cond.notify()
+
+    def flush_diag(self, timeout_s: float) -> bool:
+        """Enqueue a diagnostic flush sentinel and wait for the writer."""
+        done = threading.Event()
+        with self._cond:
+            self._diag.push_flush(done)
+            self._cond.notify()
+        return done.wait(timeout_s)
+
+    def close(self) -> None:
+        # Shutdown is deliverable only after both ordinary frames and the
+        # low-priority diagnostic lane have drained.
+        with self._cond:
+            self._closed = True
             self._cond.notify()
 
     def get(self) -> Any:
         with self._cond:
-            while not self._items:
+            while True:
+                if self._items:
+                    body = self._items.popleft()
+                    self._bytes -= (
+                        len(body) if isinstance(body, (bytes, bytearray)) else 0
+                    )
+                    return body
+                entry = self._diag.pop()
+                if entry is not None:
+                    if entry.flush_event is not None:
+                        return entry
+                    if entry.dropped_before:
+                        count = entry.dropped_before
+                        entry.dropped_before = 0
+                        self._diag.push_front(entry)
+                        return _json.dumps(
+                            proto.notification(
+                                "diag.stderr",
+                                {"line": _diag.DROP_MARK.format(count)},
+                            )
+                        ).encode()
+                    return entry.payload
+                if self._closed:
+                    return _STOP
                 self._cond.wait()
-            body = self._items.popleft()
-            self._bytes -= len(body) if isinstance(body, (bytes, bytearray)) else 0
-            return body
 
     def stats(self) -> tuple[int, int]:
         with self._cond:
@@ -146,6 +188,7 @@ class Server:
         self._in_read = 0
         self._in_done = 0
         self._tasks = TaskRegistry(self._send)
+        _diag.configure(self._send_diag, self._flush_diag)
         self._stopping = False
         self._out_full = False
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -167,6 +210,17 @@ class Server:
             return cap
         rem = max(self._deadline - time.monotonic(), 0.0)
         return rem if cap is None else min(cap, rem)
+
+    def _send_diag(self, method: str, params: dict, counts_stderr: bool) -> None:
+        """Serialize and enqueue one diagnostic notification on the lossy lane."""
+        try:
+            body = _json.dumps(proto.notification(method, params)).encode()
+            self._out.put_diag_nowait(body, counts_stderr=counts_stderr)
+        except Exception:  # noqa: BLE001,S110 - diagnostics never delay traffic
+            pass  # diagnostics must never fail or delay protocol traffic
+
+    def _flush_diag(self, timeout_s: float) -> bool:
+        return self._out.flush_diag(timeout_s)
 
     def _send(self, msg: dict, task_id: int | str | None = None) -> None:
         # Serialize HERE, on the caller's thread (the event loop for task
@@ -290,6 +344,10 @@ class Server:
             body = self._out.get()
             if body is _STOP:
                 return
+            if isinstance(body, _diag.DiagEntry):
+                if body.flush_event is not None:
+                    body.flush_event.set()
+                continue
             try:
                 self._channel.write_frame(body)
             except (OSError, ValueError):
@@ -408,6 +466,9 @@ class Server:
                     n = params.get("n", 0)
                     if isinstance(task_id, (int, str)) and isinstance(n, int) and n > 0:
                         self._tasks.grant_credit(task_id, n)
+                elif method == "host.capabilities":
+                    if params.get("diag_stderr") is True:
+                        _diag.enable_capture()
                 else:
                     _log(f"unknown notification: {method}")
             except Exception as e:  # noqa: BLE001 - loop must survive
@@ -735,6 +796,7 @@ class Server:
             except asyncio.CancelledError:
                 pass
         await self._drain(grace_s=3.0)
+        _diag.flush_queue(self._remaining(0.250) or 0)
         self._out.close()
         # _STOP is appended after every queued frame, so the writer exits
         # only once the queue is empty. Join it BEFORE closing the fd —
@@ -756,5 +818,7 @@ def run(channel: FrameChannel) -> None:
     try:
         asyncio.run(Server(channel).run())
     except BaseException as e:
-        _log(f"fatal: {type(e).__name__}: {e}\n{traceback.format_exc(limit=15)}")
+        _diag.fatal_write(
+            f"[pylair] fatal: {type(e).__name__}: {e}\n{traceback.format_exc(limit=15)}"
+        )
         raise

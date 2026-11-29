@@ -95,4 +95,12 @@ def open_frame_channel() -> FrameChannel:
     os.dup2(2, 1)  # fd 1 now points at stderr; stray writes go to logs
     sys.stdout = sys.stderr  # belt and suspenders for print()
 
+    # One diagnostics wrapper replaces both names (decision 0015 section 3):
+    # stdout already points at stderr semantically, and one object captures
+    # one write exactly once. It starts in pass-through mode until the host
+    # advertises diag_stderr.
+    from pylair import _diag
+
+    _diag.install()
+
     return FrameChannel(rfd=0, wfd=frame_fd)

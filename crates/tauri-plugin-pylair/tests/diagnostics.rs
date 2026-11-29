@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri_plugin_pylair::diagnostics::{self, Diagnostics, DiagnosticsConfig};
 use tauri_plugin_pylair::supervisor::{
@@ -264,7 +265,8 @@ async fn real_runtime_records_ready_shutdown_stderr_health_once_and_no_payloads(
             && v["line"]
                 .as_str()
                 .is_some_and(|s| s.contains("stderr-marker-zxq"))
-            && v["attribution"] == "unattributed"
+            && v["attribution"] == "certain"
+            && v["call_id"].is_u64()
     }));
     assert!(
         !raw.contains(payload),
@@ -467,4 +469,229 @@ async fn app_component_phase_changes_are_recorded() {
     d.shutdown().await;
     writer.await.unwrap();
     let _ = fs::remove_dir_all(dir);
+}
+
+fn pump_events_record_stderr(
+    mut rx: tauri_plugin_pylair::supervisor::EventDrain,
+    d: Diagnostics,
+    h: Handle,
+    seen: Arc<Mutex<Vec<String>>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            let generation = h.health(None).generation;
+            match &ev {
+                RuntimeEvent::StateChanged { from, to, detail } => d.host(
+                    "state",
+                    Some(generation),
+                    json!({
+                        "from": format!("{from:?}").to_lowercase(),
+                        "to": format!("{to:?}").to_lowercase(),
+                        "detail": detail,
+                    }),
+                ),
+                RuntimeEvent::Stderr(line) => {
+                    seen.lock().unwrap().push(line.clone());
+                    d.stderr(Some(generation), line);
+                }
+                RuntimeEvent::HealthChanged(x) => d.record(
+                    "host",
+                    "health",
+                    x.get("generation").and_then(Value::as_u64),
+                    x.clone(),
+                ),
+                RuntimeEvent::AppChanged(x) => d.record(
+                    "host",
+                    "app",
+                    x.get("generation").and_then(Value::as_u64),
+                    x.clone(),
+                ),
+                RuntimeEvent::Exposes(_) => {}
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn runtime_stderr_is_certain_fanned_out_plain_and_app_events_recorded() {
+    let dir = tmp("attribution");
+    let (d, writer) = start_diag(dir.clone());
+    let c = fast_config(&d);
+    let (events, rx) = event_pair(256);
+    let h = spawn_h(real_runtime_spec(), c, events);
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let pump = pump_events_record_stderr(rx, d.clone(), h.clone(), seen.clone());
+    wait_state(&h, State::Ready).await;
+
+    let marker = "fanout-marker-zxq";
+    let answer: Value = h
+        .call(
+            "print_then_answer",
+            json!({"text": marker}),
+            None,
+            Some(false),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer, json!(marker));
+    let evented = eventually(|| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == &format!("print: {marker}"))
+    })
+    .await;
+    assert!(
+        evented,
+        "plain stderr fan-out did not carry the runtime line"
+    );
+
+    let emitted: Value = h
+        .call("emit_app_event", json!({}), None, Some(false))
+        .await
+        .unwrap();
+    assert_eq!(emitted, json!("emitted"));
+    let boom = h
+        .call("boom", json!(null), None, Some(false))
+        .await
+        .expect_err("boom is the traceback fixture");
+    assert_eq!(boom.code, tauri_plugin_pylair::protocol::INTERNAL);
+    h.call("thread_raises", json!(null), None, Some(false))
+        .await
+        .unwrap();
+    h.call("call_excepthook", json!(null), None, Some(false))
+        .await
+        .unwrap();
+    h.shutdown().await;
+    wait_state(&h, State::Stopped).await;
+    d.flush().await;
+
+    let rows = rows(&dir);
+    let py_line = rows.iter().find(|v| {
+        v["kind"] == "stderr" && v["line"].as_str() == Some(format!("print: {marker}").as_str())
+    });
+    let py_line = py_line.unwrap_or_else(|| panic!("missing runtime stderr row: {rows:?}"));
+    assert_eq!(py_line["source"], "runtime");
+    assert_eq!(py_line["attribution"], "certain");
+    assert!(py_line["call_id"].is_u64());
+    assert!(rows.iter().any(|v| {
+        v["kind"] == "stderr"
+            && v["line"].as_str() == Some("raw fd-1 write")
+            && v["source"] == "host"
+            && v["attribution"] == "unattributed"
+            && v.get("call_id").is_none()
+    }));
+    assert!(rows.iter().any(|v| {
+        v["source"] == "app"
+            && v["kind"] == "diagnostic"
+            && v["name"] == "model.load_finished"
+            && v["fields"]["model"] == "small"
+            && v["fields"]["ms"] == 1234
+            && v["fields"]["ok"] == true
+    }));
+    let traceback: Vec<&Value> = rows
+        .iter()
+        .filter(|v| {
+            v["kind"] == "exception"
+                && v["source"] == "runtime"
+                && v["attribution"] == "certain"
+                && v["line"].as_str().is_some_and(|l| {
+                    l.contains("boom") || l == "Traceback (most recent call last):"
+                })
+        })
+        .collect();
+    assert!(
+        traceback
+            .iter()
+            .any(|v| v["line"] == "Traceback (most recent call last):"),
+        "missing traceback head in diagnostics: {rows:?}"
+    );
+    assert!(
+        traceback.iter().any(|v| v["line"] == "ValueError: boom"),
+        "missing traceback exception line in diagnostics: {rows:?}"
+    );
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("ValueError: boom")),
+        "call exception tracebacks must not join visible stderr"
+    );
+    for needle in [
+        "RuntimeError: thread hook boom",
+        "RuntimeError: sys hook boom",
+    ] {
+        assert!(
+            rows.iter().any(|v| v["kind"] == "stderr"
+                && v["source"] == "host"
+                && v["line"].as_str().is_some_and(|l| l.contains(needle))),
+            "missing fatal-hook fd line {needle}: {rows:?}"
+        );
+    }
+
+    drop(h);
+    pump.abort();
+    d.shutdown().await;
+    writer.await.unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn host_capabilities_is_the_first_frame_after_hello_acceptance() {
+    let script = r#"
+import sys, struct, json
+
+def w(o):
+    b = json.dumps(o).encode()
+    sys.stdout.buffer.write(struct.pack(">I", len(b)) + b)
+    sys.stdout.buffer.flush()
+
+w({"jsonrpc":"2.0","method":"hello","params":{"protocol":1,"exposes":[]}})
+h = sys.stdin.buffer.read(4)
+n, = struct.unpack(">I", h)
+m = json.loads(sys.stdin.buffer.read(n))
+print("first-frame:" + m.get("method", "missing"), file=sys.stderr, flush=True)
+while True:
+    h = sys.stdin.buffer.read(4)
+    if len(h) < 4:
+        break
+    n, = struct.unpack(">I", h)
+    m = json.loads(sys.stdin.buffer.read(n))
+    if m.get("method") == "shutdown":
+        w({"jsonrpc":"2.0","id":m["id"],"result":None})
+        break
+    if m.get("method") == "ping":
+        w({"jsonrpc":"2.0","method":"pong","params":{"seq":m.get("params",{}).get("seq")}})
+"#;
+    let (events, mut rx) = event_pair(64);
+    let h = spawn_h(spec(script), fast_config_no_diag(), events);
+    let mut first = String::new();
+    timeout(T, async {
+        while let Some(ev) = rx.recv().await {
+            if let RuntimeEvent::Stderr(line) = ev {
+                if line.starts_with("first-frame:") {
+                    first = line;
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("capability probe never reported its first inbound frame");
+    assert_eq!(first.trim_end(), "first-frame:host.capabilities");
+    h.shutdown().await;
+    drop(h);
+}
+
+fn fast_config_no_diag() -> SupervisorConfig {
+    let mut c = SupervisorConfig::default();
+    c.hello_timeout = Duration::from_secs(3);
+    c.ping_interval = Duration::from_millis(80);
+    c.missed_pongs_to_kill = 3;
+    c.backoff_base = Duration::from_millis(10);
+    c.backoff_cap = Duration::from_millis(40);
+    c.shutdown_grace = Duration::from_secs(2);
+    c.loop_stall_kill = None;
+    c
 }

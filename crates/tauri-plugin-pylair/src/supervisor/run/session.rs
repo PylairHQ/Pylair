@@ -18,6 +18,7 @@ use super::super::config::{RuntimeEvent, State};
 use super::super::fairness::release_queued;
 use super::super::handle::{limit_err, Command, ShutdownOutcome};
 use super::super::health::AppPhase;
+use super::super::stderr::cap_line_text;
 use super::super::stream::ChunkFail;
 use super::super::wire::{cancel_outcome, mtime, send_ctrl};
 use super::{
@@ -55,6 +56,23 @@ fn blob_ids_in(v: &Value, depth: usize, out: &mut Vec<String>) {
         }
         _ => {}
     }
+}
+
+fn valid_diag_event_name(name: &str) -> bool {
+    fn segment(seg: &str) -> bool {
+        let mut chars = seg.chars();
+        chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+    name.split('.').count() >= 2 && name.split('.').all(segment)
+}
+
+fn scalar_diag_fields(v: &Value) -> bool {
+    v.as_object().is_some_and(|obj| {
+        obj.values()
+            .all(|x| x.is_null() || x.is_string() || x.is_boolean() || x.is_number())
+            && v.to_string().len() <= 4096
+    })
 }
 
 /// The steady-state bookkeeping of one runtime generation (everything
@@ -549,6 +567,7 @@ impl Session<'_> {
         };
         // Same last-words delivery as the shutdown path: a dying
         // runtime's queued responses resolve their own calls.
+        let mut notifications = Vec::new();
         drain_exited_inbox(
             &mut self.io,
             &mut self.pending,
@@ -556,10 +575,74 @@ impl Session<'_> {
             &mut self.task_of_call,
             &mut self.done_tasks,
             &self.sup.fair,
+            &mut notifications,
         )
         .await;
+        for (method, params) in notifications {
+            self.on_diag_notification(&method, &params);
+        }
         fail_all(&mut self.pending, proto::RUNTIME_CRASHED, &detail).await;
         ExitCause::Crashed(detail)
+    }
+
+    pub(super) fn on_diag_notification(&mut self, method: &str, p: &Value) -> bool {
+        match method {
+            "diag.stderr" => {
+                // Python-level stderr after capability negotiation. It joins
+                // the same plain-line fan-out as fd stderr; only metadata differs.
+                if let Some(raw) = p["line"].as_str() {
+                    let line = cap_line_text(raw);
+                    let call_id = p["call_id"].as_u64();
+                    let attribution = if call_id.is_some() {
+                        "certain"
+                    } else {
+                        "unattributed"
+                    };
+                    if call_id.is_some() {
+                        self.sup
+                            .stderr_dedupe
+                            .note_attributed(self.sup.generation, &line);
+                    }
+                    self.sup.inspect.note_stderr_attributed(
+                        self.sup.generation,
+                        &line,
+                        attribution,
+                        call_id,
+                    );
+                    if let Some(d) = &self.sup.config.diagnostics {
+                        d.stderr_runtime(Some(self.sup.generation), &line, call_id);
+                    }
+                    self.sup.events.emit(RuntimeEvent::Stderr(line));
+                }
+                true
+            }
+            "diag.exception" => {
+                if let Some(raw) = p["line"].as_str() {
+                    let line = cap_line_text(raw);
+                    let call_id = p["call_id"].as_u64();
+                    if let Some(d) = &self.sup.config.diagnostics {
+                        d.exception(Some(self.sup.generation), &line, call_id);
+                    }
+                }
+                true
+            }
+            "diag.event" => {
+                // App events are deliberately inert telemetry: malformed or
+                // oversized shapes drop like any unknown notification.
+                let name = p["name"].as_str().unwrap_or("");
+                let fields = p.get("fields").cloned().unwrap_or(Value::Null);
+                let wire_size = serde_json::json!({"name": name, "fields": fields})
+                    .to_string()
+                    .len();
+                if valid_diag_event_name(name) && scalar_diag_fields(&fields) && wire_size <= 4096 {
+                    if let Some(d) = &self.sup.config.diagnostics {
+                        d.app_event(Some(self.sup.generation), name, &fields);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(super) async fn on_frame(
@@ -879,6 +962,9 @@ impl Session<'_> {
                         if let Some(payload) = ev {
                             self.sup.events.emit(RuntimeEvent::AppChanged(payload));
                         }
+                    }
+                    "diag.stderr" | "diag.exception" | "diag.event" => {
+                        self.on_diag_notification(&method, &p);
                     }
                     "blob.register" => {
                         // Owner binding (decision 0010 §2): the task_id in

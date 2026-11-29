@@ -3,7 +3,8 @@
 //! section 1).
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::config::RuntimeEvent;
 
@@ -161,5 +162,88 @@ impl StderrSink {
                 None => notified.await,
             }
         }
+    }
+}
+
+/// Apply the protocol's encoded-byte line cap to already-valid UTF-8.
+/// Exactly cap-sized lines pass unmarked; longer input is cut at a char
+/// boundary and receives the same visible marker as the fd assembler.
+pub(super) fn cap_line_text(s: &str) -> String {
+    if s.len() <= STDERR_LINE_CAP {
+        return s.to_string();
+    }
+    let mut end = STDERR_LINE_CAP;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{STDERR_TRUNC_MARK}", &s[..end])
+}
+
+/// Fatal-mirror dedupe (decision 0015 section 3). Attributed frame lines
+/// are remembered for a short window; an exact fd copy in the same
+/// generation is the only stderr line the host suppresses.
+#[derive(Clone, Default)]
+pub(super) struct FatalMirrorDedupe {
+    inner: Arc<Mutex<Vec<(u64, String, std::time::Instant)>>>,
+}
+
+impl FatalMirrorDedupe {
+    pub(super) fn note_attributed(&self, generation: u64, line: &str) {
+        self.note_attributed_at(generation, line, std::time::Instant::now());
+    }
+
+    fn note_attributed_at(&self, generation: u64, line: &str, now: std::time::Instant) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.retain(|(_, _, at)| now.duration_since(*at) <= Duration::from_millis(250));
+        inner.push((generation, line.to_string(), now));
+    }
+
+    pub(super) fn suppress_fd(&self, generation: u64, line: &str) -> bool {
+        self.suppress_fd_at(generation, line, std::time::Instant::now())
+    }
+
+    fn suppress_fd_at(&self, generation: u64, line: &str, now: std::time::Instant) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        inner.retain(|(_, _, at)| now.duration_since(*at) <= Duration::from_millis(250));
+        if let Some(pos) = inner
+            .iter()
+            .position(|(g, l, _)| *g == generation && l == line)
+        {
+            inner.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod dedupe_tests {
+    use super::*;
+
+    #[test]
+    fn fatal_mirror_exact_line_generation_and_window_only() {
+        let d = FatalMirrorDedupe::default();
+        d.note_attributed(3, "Traceback line");
+        assert!(!d.suppress_fd(4, "Traceback line"));
+        assert!(!d.suppress_fd(3, "Traceback line-ish"));
+        assert!(d.suppress_fd(3, "Traceback line"));
+        assert!(!d.suppress_fd(3, "Traceback line"));
+
+        let start = std::time::Instant::now();
+        d.note_attributed_at(3, "windowed", start);
+        assert!(d.suppress_fd_at(3, "windowed", start + Duration::from_millis(249)));
+        d.note_attributed_at(3, "windowed", start);
+        assert!(!d.suppress_fd_at(3, "windowed", start + Duration::from_millis(251)));
+    }
+
+    #[test]
+    fn cap_counts_encoded_bytes() {
+        assert_eq!(cap_line_text("abc"), "abc");
+        let exact = "x".repeat(STDERR_LINE_CAP);
+        assert_eq!(cap_line_text(&exact), exact);
+        let long = format!("{}é", "x".repeat(STDERR_LINE_CAP));
+        let capped = cap_line_text(&long);
+        assert!(capped.ends_with(STDERR_TRUNC_MARK));
     }
 }

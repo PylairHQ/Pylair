@@ -245,7 +245,7 @@ while True:
         w({"jsonrpc":"2.0","method":"pong","params":{"seq": m["params"]["seq"]}})
     elif m["method"] == "shutdown":
         w({"jsonrpc":"2.0","id": m["id"],"result": None}); break
-    else:
+    elif m["method"] == "call":
         calls += 1
         if calls >= 3: break  # die holding the tasks
 "#;
@@ -273,7 +273,7 @@ while True:
         w({"jsonrpc":"2.0","method":"pong","params":{"seq": m["params"]["seq"]}})
     elif m["method"] == "shutdown":
         w({"jsonrpc":"2.0","id": m["id"],"result": None}); break
-    else:
+    elif m["method"] == "call":
         w({"jsonrpc":"2.0","id": m["id"],"result": {"ok": True}})
 "#;
 

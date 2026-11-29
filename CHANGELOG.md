@@ -8,6 +8,25 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Release diagnostics (decision 0015, PR 2)
+
+- Python stderr attribution is now negotiated end to end. The host sends
+  `host.capabilities` after handshake acceptance; new runtimes switch the
+  stdout/stderr wrapper from exact fd pass-through to lossy attributed
+  `diag.stderr` frames only then, so new runtimes paired with old hosts
+  keep the previous behavior. Async, executor, warm-worker and
+  isolated-worker calls carry call context; raw fd writes and uncopied
+  threads remain unattributed.
+- Runtime diagnostic traffic uses a bounded drop-oldest lane that cannot
+  delay calls or trip outbound backpressure. Fatal hooks write directly to
+  the original stderr fd after a bounded flush, call-boundary tracebacks
+  are recorded as non-fan-out `diag.exception` rows, and the host suppresses only exact
+  fatal-mirror duplicates inside the documented 250 ms window.
+- The host decodes attributed stderr into the existing plain-line stderr
+  fan-out, records certainty metadata in diagnostics and the inspector,
+  and stores validated `pylair.diagnostic()` app events under the
+  `appEvents` config gate.
+
 ### Release diagnostics (decision 0015, PR 1)
 
 - The plugin crate now writes release and dev diagnostics JSONL under the

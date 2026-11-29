@@ -80,8 +80,9 @@ import time
 time.sleep(600)
 "#;
 
-/// Hello, answers pings and reads ONE call (leaves it pending), then
-/// CLOSES its stdin: the host's next write dies, the writer task exits,
+/// Hello, answers pings, consumes the post-hello capability frame and ONE
+/// call (leaves it pending), then CLOSES its stdin: the host's next write
+/// dies, the writer task exits,
 /// every later control send reports the dead lane — while the child
 /// stays alive so the supervisor keeps the session.
 const FAKE_PIPE_CLOSER: &str = r#"
@@ -90,9 +91,12 @@ def w(o):
     b = json.dumps(o).encode()
     sys.stdout.buffer.write(struct.pack(">I", len(b)) + b); sys.stdout.buffer.flush()
 w({"jsonrpc":"2.0","method":"hello","params":{"protocol":1,"exposes":[{"name":"hang","kind":"sync"}]}})
-h = sys.stdin.buffer.read(4)          # one frame: the call below
-n, = struct.unpack(">I", h)
-sys.stdin.buffer.read(n)              # body (the call — never answered)
+def read_frame():
+    h = sys.stdin.buffer.read(4)
+    n, = struct.unpack(">I", h)
+    sys.stdin.buffer.read(n)
+read_frame()                          # host.capabilities
+read_frame()                          # the call below — never answered
 os.close(0)                           # pipe stops accepting writes NOW
 time.sleep(600)
 "#;
@@ -200,8 +204,8 @@ async fn cancel_after_pipe_dies_is_delivery_failed() {
     let h = spawn_h(spec(FAKE_PIPE_CLOSER), cfg(), ev);
     wait_ready(&h).await;
 
-    // The fake reads exactly one frame — this call's frame — then closes
-    // its stdin, leaving the call pending in `tasks`.
+    // The fake reads host.capabilities and then this call's frame before
+    // closing its stdin, leaving the call pending in `tasks`.
     let ct = h.call_task("hang", json!({}), None, Some(false)).unwrap();
     let task = timeout(T, ct.task).await.unwrap().unwrap();
 

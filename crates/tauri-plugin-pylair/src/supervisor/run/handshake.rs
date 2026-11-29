@@ -10,6 +10,7 @@ use tokio::time::timeout;
 use super::super::config::{RuntimeEvent, RuntimeKind, State};
 use super::super::fairness::release_queued;
 use super::super::handle::{Command, ShutdownOutcome};
+use super::super::wire::send_ctrl;
 use super::{fail_command_fast, kill_and_reap, ChildIo, ExitCause, Supervisor};
 use crate::protocol::{self as proto, InMsg};
 use crate::util::validate_ready_url;
@@ -86,6 +87,18 @@ impl Supervisor {
                 hello["protocol"]
             )));
         }
+        // Diagnostics capability negotiation (decision 0015 section 3):
+        // additive, control-lane, and before this generation can serve a
+        // call. A full lane simply leaves the runtime in pass-through mode;
+        // capability loss must never fail the handshake.
+        let _ = send_ctrl(
+            &io,
+            &proto::notification(
+                "host.capabilities",
+                serde_json::json!({"diag_stderr": true}),
+            ),
+            self.config.max_frame,
+        );
         // The generation's fn_name -> kind manifest: isolated calls
         // are charged per owner for the window-share check (decisions
         // 0005, PR 4). Replaced every generation so a dev reload's

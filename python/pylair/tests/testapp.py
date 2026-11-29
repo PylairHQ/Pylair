@@ -7,6 +7,7 @@ import asyncio
 import enum
 import os
 import sys
+import threading
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
@@ -78,6 +79,112 @@ def print_then_answer(text: str) -> str:
     # frame channel (protocol §1 stdout hygiene).
     print(f"print: {text}")
     os.write(1, b"raw fd-1 write\n")
+    return text
+
+
+@expose
+async def async_print(text: str) -> str:
+    print(f"async print: {text}")
+    await asyncio.sleep(0)
+    return text
+
+
+@expose
+def uncopied_thread_print(text: str) -> str:
+    import threading
+
+    def write() -> None:
+        print(f"thread print: {text}")
+
+    t = threading.Thread(target=write)
+    t.start()
+    t.join()
+    return text
+
+
+@expose
+def mixed_context_print(text: str) -> str:
+    import threading
+
+    sys.stderr.write(f"mixed {text} ")
+    t = threading.Thread(target=lambda: sys.stderr.write("tail\n"))
+    t.start()
+    t.join()
+    return text
+
+
+@expose
+async def stream_print(text: str):
+    print(f"stream print: {text}")
+    yield text
+
+
+@expose
+async def cancel_print_sleep(text: str) -> str:
+    print(f"cancel print: {text}")
+    await asyncio.sleep(30)
+    return text
+
+
+@expose
+def thread_raises() -> str:
+    import threading
+
+    def blow() -> None:
+        raise RuntimeError("thread hook boom")
+
+    t = threading.Thread(target=blow, name="diag-hook-test")
+    t.start()
+    t.join()
+    return "joined"
+
+
+@expose
+def call_excepthook() -> str:
+    import sys
+
+    try:
+        raise RuntimeError("sys hook boom")
+    except RuntimeError as e:
+        sys.excepthook(type(e), e, e.__traceback__)
+    return "hooked"
+
+
+@expose
+def emit_app_event() -> str:
+    pylair.diagnostic("model.load_finished", {"model": "small", "ms": 1234, "ok": True})
+    return "emitted"
+
+
+@expose
+def flood_print(n: int, width: int = 200) -> str:
+    for i in range(n):
+        print(f"flood line {i} " + ("x" * width))
+    os.write(1, b"flood fixture done\n")
+    return "flood-done"
+
+
+_gated_boom_lock = threading.Lock()
+_gated_boom_done = threading.Event()
+_gated_boom_count = 0
+
+
+@expose
+def gated_boom() -> None:
+    global _gated_boom_count
+    with _gated_boom_lock:
+        _gated_boom_count += 1
+        if _gated_boom_count >= 20:
+            _gated_boom_done.set()
+    raise ValueError("gated boom")
+
+
+@expose
+def gated_success(text: str) -> str:
+    # This executor thread proves work can finish independently of the event
+    # loop; its raw fd marker is the synchronization event for the wire test.
+    _gated_boom_done.wait()
+    os.write(1, b"gated success executor ran\n")
     return text
 
 
@@ -196,6 +303,11 @@ def isolated_env_flag() -> dict:
 
 
 @expose(isolated=True)
+def isolated_boom() -> None:
+    raise ValueError("isolated boom")
+
+
+@expose(isolated=True)
 def isolated_print(text: str) -> str:
     # stdout hygiene inside the worker: print() must not corrupt the result.
     print(f"worker print: {text}")
@@ -243,6 +355,17 @@ def sigterm_immune(ready_file: str) -> str:
 # ---- warm workers (decision 0008) ------------------------------------------
 # Each fixture runs in the function's own pool; `warm_pid` is the identity
 # witness (same pid = same process = warm), the rest drive one behavior.
+
+
+@expose(worker={"mode": "warm"})
+def warm_boom() -> None:
+    raise ValueError("warm boom")
+
+
+@expose(worker={"mode": "warm"})
+def warm_print(text: str) -> str:
+    print(f"warm print: {text}")
+    return text
 
 
 @expose(worker={"mode": "warm"})

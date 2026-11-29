@@ -204,9 +204,11 @@ while True:
     if len(h) < 4: break
     sz, = struct.unpack(">I", h)
     m = json.loads(rd(sz))
+    method = m.get("method")
+    if method == "host.capabilities":
+        continue
     n += 1
     print("READ %d" % n, file=sys.stderr, flush=True)
-    method = m.get("method")
     params = m.get("params") or {}
     if method == "ping":
         w({"jsonrpc":"2.0","method":"pong","params":{"seq": params.get("seq")}})
