@@ -100,8 +100,37 @@ cover the bundled CPython.
 Between a pin-bump commit and the actual publishes, pack-mode acceptance
 is expected red (it resolves the pins from the live registries).
 
+### Next pins PR (rc.39): restore the diagnostics template wiring
+
+The rc.39 release prep pulled the diagnostics surface out of both
+templates so they compile against published crate rc.29: the
+`pylair:allow-python-diagnostics-bundle` and
+`pylair:allow-python-diagnostics-reveal` capability lines and the
+`diagnostics_entry` dispatch at the top of each template's `run()`
+(decision 0015 wants the dispatch AFTER the updater watchdog dispatch -
+restore the ordering assertions in `updater.test.js` too). Once crate
+rc.30 is live on crates.io, the pins PR must:
+
+1. re-add the two permission lines and the `diagnostics_entry` dispatch
+   to both templates (default and wrap) and regenerate the golden;
+2. confirm the ci.yml acceptance scaffold legs log full live + hidden
+   bundle validation again, not "bundle validation deferred" - the gate
+   keys off the scaffolded app's own capabilities, so it resumes by
+   itself once the grant is back.
+
 ## Standing rules
 
+- Template changes that depend on a new crate feature (permissions,
+  config keys, commands) land in the pins PR, never before the crate
+  publish: pack-mode registry acceptance scaffolds the repo's templates
+  but resolves the pinned crate from the live registry, so template code
+  referencing an unpublished feature fails the build on main. The rc.29
+  diagnostics lesson (#241): the templates gained
+  `pylair:allow-python-diagnostics-*` and the `diagnostics_entry` dispatch
+  alongside the crate code, and pack mode stayed red until the wiring was
+  pulled back. `packages/create-pylair/test/template-permissions.test.js`
+  trips in the PR when a template names a permission the pinned published
+  crate does not define.
 - Report Linux results as Linux results. Platform-gated code (pdeathsig,
   process groups, Job Objects, ppid watchers) is proven only on its own
   OS leg; a green macOS run says nothing about Linux or Windows code.

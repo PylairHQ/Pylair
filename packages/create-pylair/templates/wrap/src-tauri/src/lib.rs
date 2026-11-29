@@ -11,9 +11,6 @@
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Some(code) = tauri_plugin_pylair::diagnostics_entry::<tauri::Wry>(&tauri::generate_context!()) {
-        std::process::exit(code);
-    }
     tauri::Builder::default()
         .plugin(tauri_plugin_pylair::Builder::wrap().build())
         .run(tauri::generate_context!())

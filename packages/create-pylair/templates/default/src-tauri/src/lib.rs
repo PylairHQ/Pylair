@@ -19,9 +19,6 @@ const SOURCE_DIR: &str = "backend";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Some(code) = tauri_plugin_pylair::diagnostics_entry::<tauri::Wry>(&tauri::generate_context!()) {
-        std::process::exit(code);
-    }
     if self_test_requested() {
         std::process::exit(self_test_headless(APP_MODULE, SOURCE_DIR));
     }
