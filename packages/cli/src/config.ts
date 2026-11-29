@@ -227,6 +227,9 @@ export interface TauriConfig {
   /** plugins.updater - present exactly when the app is updater-enabled
    * (decision 0011). Drives the build-time version-sync check. */
   updater?: { pubkey?: string; endpoints?: string[] };
+  /** app.appDirectoriesOverride - Tauri owns the exact shape; the
+   * diagnostics path command resolves the string and data-directory forms. */
+  appDirectoriesOverride?: unknown;
 }
 
 /** Parse [tool.pylair] with smol-toml - no Python interpreter required at
@@ -319,6 +322,7 @@ export function loadTauriConfig(appDir: string): TauriConfig {
     version: raw.version ?? "0.1.0",
     macSigningIdentity: raw.bundle?.macOS?.signingIdentity ?? undefined,
     updater: raw.plugins?.updater ?? undefined,
+    appDirectoriesOverride: raw.app?.appDirectoriesOverride ?? undefined,
   };
 }
 

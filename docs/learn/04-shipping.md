@@ -93,6 +93,14 @@ On macOS look under `bundle/dmg/` or `bundle/macos/`; on Linux look under
 artifact the way your OS normally handles it, then launch Inkwell from the
 installed copy rather than with `npx pylair dev`.
 
+## When users report problems
+
+> Installed Pylair apps keep a small local diagnostics log and can create a
+> support bundle the user chooses to share. Ask for that file, then read it
+> locally with `pylair diagnostics show <bundle.json>`. The bundle format,
+> privacy boundaries and reader filters are in
+> [docs/diagnostics.md](../diagnostics.md).
+
 ## Where the model appears
 
 The embedding model is not inside the installer. `models.model_snapshot` is a

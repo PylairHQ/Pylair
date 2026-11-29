@@ -560,36 +560,40 @@ pub fn export_bundle(
     Ok(Some(destination))
 }
 
+#[cfg(any(windows, test))]
+pub fn windows_select_arg(path: &Path) -> String {
+    // Explorer parses /select itself rather than honouring argv boundaries.
+    // The embedded quotes keep spaces and commas inside one file argument.
+    format!("/select,\"{}\"", path.display())
+}
+
+fn spawn_and_reap(cmd: &mut std::process::Command) -> io::Result<()> {
+    let mut child = cmd.spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Open the OS file manager with the bundle selected (or its parent on
 /// Linux, where xdg-open has no portable select operation). No network and
 /// no new dependency: these are the platform shell commands.
 pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
-        let arg = format!("/select,{}", path.display());
-        std::process::Command::new("explorer.exe")
-            .arg(arg)
-            .spawn()
-            .map(|_| ())
+        let arg = windows_select_arg(path);
+        spawn_and_reap(std::process::Command::new("explorer.exe").arg(arg))
             .map_err(io::Error::other)
     }
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open")
-            .arg("-R")
-            .arg(path)
-            .spawn()
-            .map(|_| ())
+        spawn_and_reap(std::process::Command::new("open").arg("-R").arg(path))
             .map_err(io::Error::other)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let dir = path.parent().unwrap_or(path);
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map(|_| ())
-            .map_err(io::Error::other)
+        spawn_and_reap(std::process::Command::new("xdg-open").arg(dir)).map_err(io::Error::other)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -629,6 +633,15 @@ mod tests {
             stderr_mode: StderrMode::Redacted,
             health: json!({"version": 1}),
         }
+    }
+
+    #[test]
+    fn windows_select_argument_quotes_commas_and_spaces() {
+        let path = Path::new(r"C:\Users\Example\bundle, with spaces.json");
+        assert_eq!(
+            windows_select_arg(path),
+            r#"/select,"C:\Users\Example\bundle, with spaces.json""#
+        );
     }
 
     #[test]

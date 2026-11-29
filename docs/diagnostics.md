@@ -121,6 +121,49 @@ normalized to `<install>` and `<app-data>`. The `redaction` object records
 the configured storage mode and redactor rules version. Files are written
 atomically through a temporary file followed by rename.
 
+## Reading a support bundle
+
+The CLI reader is local-only. It validates the bundle schema, merges the
+current shard, rotated shards and watchdog rows, and skips torn JSONL lines
+instead of failing the whole file:
+
+```sh
+pylair diagnostics show path/to/pylair-support-20260102-030405.json
+```
+
+The input may also be the diagnostics directory itself, the directory that
+contains `events.jsonl`, any `events.N.jsonl` rotated shards and
+`upwatch.jsonl`. The output starts with app, Pylair, operating-system,
+creation-time, redaction and health metadata when the bundle carries it,
+then prints a timestamp-ordered timeline with source, kind, generation,
+sequence and attribution. `certain` means a runtime call id was present;
+`unattributed` means the record does not prove which call produced the line.
+
+Useful filters are:
+
+```sh
+pylair diagnostics show bundle.json --kind update
+pylair diagnostics show bundle.json --stderr
+pylair diagnostics show bundle.json --source runtime --generation 3
+pylair diagnostics show bundle.json --since 2026-01-02T03:00:00Z --tail 50
+pylair diagnostics show bundle.json --json
+```
+
+`--json` writes normalized records for scripts. A run ends with the count of
+torn or malformed lines it skipped. Schema v1 bundles are accepted; a newer
+schema is refused with a message naming the supported version, rather than
+being guessed at.
+
+To find the files for the project in the current directory:
+
+```sh
+pylair diagnostics path
+```
+
+The command prints the concrete dev and installed locations on this machine
+and the per-OS forms for the project's identifier. It reads configuration
+only; it does not create directories or upload anything.
+
 ## Configuration
 
 Configuration lives under `plugins.pylair.diagnostics` in
