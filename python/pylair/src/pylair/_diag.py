@@ -327,11 +327,17 @@ def emit_exception_traceback(exc: BaseException, call_id: int | str | None) -> N
     if not capture_enabled():
         return
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    sender = _sender
+    if sender is None:
+        return
     for line in text.splitlines():
-        emit_stderr_line(line, call_id)
-    # The INTERNAL response must not overtake this evidence on the
-    # low-priority lane. The wait is the same bounded flush fatal paths use.
-    flush_queue(0.250)
+        params: dict[str, Any] = {"line": cap_line_text(line)}
+        if call_id is not None:
+            params["call_id"] = call_id
+        try:
+            sender("diag.exception", params, True)
+        except Exception:  # noqa: BLE001,S110 - diagnostics never fail user code
+            pass
 
 
 def flush_partial() -> None:

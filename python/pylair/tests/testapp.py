@@ -126,6 +126,30 @@ async def cancel_print_sleep(text: str) -> str:
 
 
 @expose
+def thread_raises() -> str:
+    import threading
+
+    def blow() -> None:
+        raise RuntimeError("thread hook boom")
+
+    t = threading.Thread(target=blow, name="diag-hook-test")
+    t.start()
+    t.join()
+    return "joined"
+
+
+@expose
+def call_excepthook() -> str:
+    import sys
+
+    try:
+        raise RuntimeError("sys hook boom")
+    except RuntimeError as e:
+        sys.excepthook(type(e), e, e.__traceback__)
+    return "hooked"
+
+
+@expose
 def emit_app_event() -> str:
     pylair.diagnostic("model.load_finished", {"model": "small", "ms": 1234, "ok": True})
     return "emitted"

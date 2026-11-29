@@ -202,6 +202,7 @@ they don't know):
 | `app.component` | runtime→host | `{name, phase, progress?, detail?}` | **optional, bridge runtimes only**: a coalesced report of one app-declared component's readiness (decisions 0007). `phase` ∈ `"loading" \| "ready" \| "failed"`; `progress` is a float in `[0, 1]`, absent when indeterminate; `detail` is free text. Fire-and-forget — a host that predates it ignores it like any unknown notification |
 | `host.capabilities` | host→runtime | `{diag_stderr: true}` | additive capability advertisement sent on the control lane after `hello` acceptance and before the generation's first call; see §3.3 |
 | `diag.stderr` | runtime→host | `{line, call_id?}` | one Python-level stderr line after diagnostics negotiation; `call_id` is present only when runtime call context is certain; see §3.3 |
+| `diag.exception` | runtime→host | `{line, call_id?}` | one call-boundary exception traceback line for diagnostics only; never joins the visible stderr fan-out; see §3.3 |
 | `diag.event` | runtime→host | `{name, fields}` | one app-defined diagnostic event: a namespaced lowercase name and scalar-only fields; see §3.3 |
 
 ### 3.1 Calls and streaming
@@ -325,6 +326,16 @@ host-not-draining tripwire. The host applies the same 8 KiB cap
 defensively, injects the plain line into the existing stderr fan-out, and
 records the attribution metadata separately. The externally emitted
 `pylair://stderr` payload remains the plain line.
+
+Ordinary call exceptions do not print tracebacks to visible stderr. The
+runtime instead emits their traceback lines as `diag.exception` on the same
+lossy diagnostic lane, with `call_id` when known. The host records them only
+in diagnostics as kind `exception`; it does not emit them on
+`pylair://stderr`, mirror them to the dev terminal, or place them in the
+inspector stderr pane. The lane is asynchronous even on this path: an
+`INTERNAL` response may legitimately arrive first, and the log's sequence is
+the ordering evidence. Only dying-process paths synchronously flush the lane,
+with the 250 ms bound described above.
 
 `diag.event` is the wire form of `pylair.diagnostic(name, fields)`. The
 name must be lowercase and namespaced, such as `model.load_finished`.

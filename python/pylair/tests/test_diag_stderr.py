@@ -149,30 +149,90 @@ def test_old_host_keeps_fd_passthrough_and_never_sends_diag(runtime):
     assert "print: old\n" in runtime.stderr_lines
 
 
-def test_call_exception_emits_attributed_traceback_before_internal(runtime):
+def test_call_exception_is_attributed_diag_exception_not_visible_stderr(runtime):
     advertise(runtime)
     runtime.send(call(40, "boom", task=40, stream=False))
     msgs = collect(
         runtime,
         40,
         lambda m: any(
-            x.get("method") == "diag.stderr"
+            x.get("method") == "diag.exception"
             and x.get("params", {}).get("line") == "ValueError: boom"
             for x in m
         ),
     )
-    lines = [x["params"] for x in msgs if x.get("method") == "diag.stderr"]
+    lines = [x["params"] for x in msgs if x.get("method") == "diag.exception"]
     assert any(x["line"] == "Traceback (most recent call last):" for x in lines)
     assert any(x["line"] == "ValueError: boom" for x in lines)
     assert all(x.get("call_id") == 40 for x in lines)
-    response_index = next(i for i, x in enumerate(msgs) if x.get("id") == 40)
-    traceback_index = next(
-        i
-        for i, x in enumerate(msgs)
-        if x.get("method") == "diag.stderr"
-        and x.get("params", {}).get("line") == "Traceback (most recent call last):"
+    assert not any(
+        x.get("method") == "diag.stderr"
+        and x.get("params", {}).get("line") == "ValueError: boom"
+        for x in msgs
     )
-    assert traceback_index < response_index
+
+
+def test_failing_calls_on_a_saturated_lane_do_not_block_a_success(runtime):
+    advertise(runtime)
+    runtime.send(call(70, "flood_print", task=70, input={"n": 1200}, stream=False))
+    for rid in range(71, 91):
+        runtime.send(call(rid, "boom", task=rid, stream=False))
+    started = time.monotonic()
+    runtime.send(
+        call(
+            91,
+            "echo_later",
+            task=91,
+            input={"text": "ok", "delay": 0.001},
+            stream=False,
+        )
+    )
+    end = time.monotonic() + 20
+    msgs: list[dict] = []
+    while time.monotonic() < end:
+        msg = runtime.recv(timeout=max(0.05, end - time.monotonic()))
+        msgs.append(msg)
+        if any(x.get("id") == 91 for x in msgs):
+            break
+    else:
+        raise AssertionError("successful call never returned")
+    # Twenty blocking 250 ms flushes would serialize to roughly five seconds.
+    # The assertion is the delivery latency of the concurrent successful call,
+    # not a sleep used to hope ordering happened.
+    assert time.monotonic() - started < 2.0
+
+    while time.monotonic() < end and not any(
+        x.get("method") == "diag.stderr"
+        and x.get("params", {}).get("line", "").startswith("[dropped ")
+        for x in msgs
+    ):
+        msgs.append(runtime.recv(timeout=max(0.05, end - time.monotonic())))
+    assert any(
+        x.get("method") == "diag.stderr"
+        and x.get("params", {}).get("line", "").startswith("[dropped ")
+        for x in msgs
+    )
+
+
+def test_fatal_hooks_write_the_original_stderr_fd_after_negotiation(runtime):
+    advertise(runtime)
+    runtime.send(call(92, "thread_raises", task=92, stream=False))
+    collect(runtime, 92)
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not any(
+        "RuntimeError: thread hook boom" in x for x in runtime.stderr_lines
+    ):
+        time.sleep(0.01)
+    assert any("RuntimeError: thread hook boom" in x for x in runtime.stderr_lines)
+
+    runtime.send(call(93, "call_excepthook", task=93, stream=False))
+    collect(runtime, 93)
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not any(
+        "RuntimeError: sys hook boom" in x for x in runtime.stderr_lines
+    ):
+        time.sleep(0.01)
+    assert any("RuntimeError: sys hook boom" in x for x in runtime.stderr_lines)
 
 
 def test_app_diagnostic_event_wire_shape(runtime):

@@ -20,7 +20,7 @@ what the GitHub releases page publishes.
 - Runtime diagnostic traffic uses a bounded drop-oldest lane that cannot
   delay calls or trip outbound backpressure. Fatal hooks write directly to
   the original stderr fd after a bounded flush, call-boundary tracebacks
-  are emitted before `INTERNAL`, and the host suppresses only exact
+  are recorded as non-fan-out `diag.exception` rows, and the host suppresses only exact
   fatal-mirror duplicates inside the documented 250 ms window.
 - The host decodes attributed stderr into the existing plain-line stderr
   fan-out, records certainty metadata in diagnostics and the inspector,

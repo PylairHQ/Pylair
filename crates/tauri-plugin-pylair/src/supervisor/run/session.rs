@@ -616,6 +616,16 @@ impl Session<'_> {
                 }
                 true
             }
+            "diag.exception" => {
+                if let Some(raw) = p["line"].as_str() {
+                    let line = cap_line_text(raw);
+                    let call_id = p["call_id"].as_u64();
+                    if let Some(d) = &self.sup.config.diagnostics {
+                        d.exception(Some(self.sup.generation), &line, call_id);
+                    }
+                }
+                true
+            }
             "diag.event" => {
                 // App events are deliberately inert telemetry: malformed or
                 // oversized shapes drop like any unknown notification.
@@ -953,7 +963,7 @@ impl Session<'_> {
                             self.sup.events.emit(RuntimeEvent::AppChanged(payload));
                         }
                     }
-                    "diag.stderr" | "diag.event" => {
+                    "diag.stderr" | "diag.exception" | "diag.event" => {
                         self.on_diag_notification(&method, &p);
                     }
                     "blob.register" => {

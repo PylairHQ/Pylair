@@ -313,7 +313,7 @@ impl Diagnostics {
             return;
         }
         drop(marks);
-        self.stderr_record("host", generation, line, None);
+        self.stderr_record("host", generation, line, None, "stderr");
     }
 
     /// Runtime-relayed Python stderr. A call id supplied by the runtime's
@@ -326,7 +326,13 @@ impl Diagnostics {
         }
         marks.push_back((generation, line.to_string()));
         drop(marks);
-        self.stderr_record("runtime", generation, line, call_id);
+        self.stderr_record("runtime", generation, line, call_id, "stderr");
+    }
+
+    /// A call-boundary exception traceback. It is diagnostic evidence only:
+    /// never the visible stderr fan-out, dev terminal, or inspector stderr pane.
+    pub fn exception(&self, generation: Option<u64>, line: &str, call_id: Option<u64>) {
+        self.stderr_record("runtime", generation, line, call_id, "exception");
     }
 
     fn stderr_record(
@@ -335,6 +341,7 @@ impl Diagnostics {
         generation: Option<u64>,
         line: &str,
         call_id: Option<u64>,
+        kind: &str,
     ) {
         if !self.shared.enabled || self.shared.stderr == StderrMode::Off {
             return;
@@ -352,7 +359,7 @@ impl Diagnostics {
             fields["call_id"] = json!(id);
         }
         let seq = self.shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let line = object_with_fields(seq, source, "stderr", generation, fields);
+        let line = object_with_fields(seq, source, kind, generation, fields);
         self.push(Item::Record { line, stderr: true });
     }
 

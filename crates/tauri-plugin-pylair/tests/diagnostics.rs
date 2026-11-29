@@ -556,6 +556,12 @@ async fn runtime_stderr_is_certain_fanned_out_plain_and_app_events_recorded() {
         .await
         .expect_err("boom is the traceback fixture");
     assert_eq!(boom.code, tauri_plugin_pylair::protocol::INTERNAL);
+    h.call("thread_raises", json!(null), None, Some(false))
+        .await
+        .unwrap();
+    h.call("call_excepthook", json!(null), None, Some(false))
+        .await
+        .unwrap();
     h.shutdown().await;
     wait_state(&h, State::Stopped).await;
     d.flush().await;
@@ -586,7 +592,7 @@ async fn runtime_stderr_is_certain_fanned_out_plain_and_app_events_recorded() {
     let traceback: Vec<&Value> = rows
         .iter()
         .filter(|v| {
-            v["kind"] == "stderr"
+            v["kind"] == "exception"
                 && v["source"] == "runtime"
                 && v["attribution"] == "certain"
                 && v["line"].as_str().is_some_and(|l| {
@@ -604,6 +610,25 @@ async fn runtime_stderr_is_certain_fanned_out_plain_and_app_events_recorded() {
         traceback.iter().any(|v| v["line"] == "ValueError: boom"),
         "missing traceback exception line in diagnostics: {rows:?}"
     );
+    assert!(
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("ValueError: boom")),
+        "call exception tracebacks must not join visible stderr"
+    );
+    for needle in [
+        "RuntimeError: thread hook boom",
+        "RuntimeError: sys hook boom",
+    ] {
+        assert!(
+            rows.iter().any(|v| v["kind"] == "stderr"
+                && v["source"] == "host"
+                && v["line"].as_str().is_some_and(|l| l.contains(needle))),
+            "missing fatal-hook fd line {needle}: {rows:?}"
+        );
+    }
 
     drop(h);
     pump.abort();
