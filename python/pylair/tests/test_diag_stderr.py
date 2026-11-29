@@ -266,13 +266,27 @@ def test_app_diagnostic_event_wire_shape(runtime):
 
 def test_diagnostic_lane_is_lower_priority_than_call_results(runtime):
     advertise(runtime)
-    runtime.send(call(60, "flood_print", task=60, input={"n": 900}, stream=False))
+    # Hold the host reader while the flood overflows the diagnostic lane.
+    # The drop marker cannot already be in the pipe: it is materialized only
+    # when the writer pops a surviving line after overflow, and the writer is
+    # blocked behind the paused reader before that overflow begins.
+    runtime.pause_stdout()
+    runtime.send(
+        call(60, "flood_print", task=60, input={"n": 800, "width": 7600}, stream=False)
+    )
+    runtime.wait_stderr("flood fixture done", timeout=15)
+    runtime.send(
+        call(61, "print_then_answer", task=61, input={"text": "priority"}, stream=False)
+    )
+    runtime.wait_stderr("raw fd-1 write", timeout=15)
+    runtime.resume_stdout()
+
     end = time.monotonic() + 20
     msgs: list[dict] = []
     while time.monotonic() < end:
         msg = runtime.recv(timeout=max(0.05, end - time.monotonic()))
         msgs.append(msg)
-        response_seen = any(x.get("id") == 60 for x in msgs)
+        response_seen = any(x.get("id") == 61 for x in msgs)
         marker_seen = any(
             x.get("method") == "diag.stderr"
             and x.get("params", {}).get("line", "").startswith("[dropped ")
@@ -282,7 +296,7 @@ def test_diagnostic_lane_is_lower_priority_than_call_results(runtime):
             break
     else:
         raise AssertionError("flood did not produce a bounded-lane drop marker")
-    response_index = next(i for i, x in enumerate(msgs) if x.get("id") == 60)
+    response_index = next(i for i, x in enumerate(msgs) if x.get("id") == 61)
     marker_index = next(
         i
         for i, x in enumerate(msgs)
