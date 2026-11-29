@@ -30,6 +30,7 @@
       "resources/python": "python/",
       "resources/site-packages": "site-packages/",
       "resources/backend": "backend/",
+      "resources/pylair-compat.json": "pylair-compat.json",
       "resources/THIRD-PARTY-NOTICES": "THIRD-PARTY-NOTICES/"
     },
     "macOS": { "minimumSystemVersion": "12.0" },

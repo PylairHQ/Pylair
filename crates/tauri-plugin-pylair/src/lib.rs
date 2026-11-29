@@ -41,6 +41,15 @@ pub use protocol::ErrorObj;
 pub use registry::{PyRuntime, Registry, WindowRegistry};
 pub use selftest::{self_test_gui, self_test_headless, self_test_requested};
 
+/// The app's hidden offline diagnostics mode (decision 0015 section 4):
+/// `--pylair-diagnostics` writes a support bundle from files already on
+/// disk with `health: null`, prints its path when stdout exists, and exits.
+/// Call at the top of `run()` before GUI initialization; `None` means a
+/// normal boot.
+pub fn diagnostics_entry<R: tauri::Runtime>(ctx: &tauri::Context<R>) -> Option<i32> {
+    diagnostics::hidden::entry(ctx)
+}
+
 /// The app's hidden update-watchdog mode (decision 0011 §2): spawned
 /// detached by `python_update_install` as a state-dir copy of the exe
 /// with `--pylair-upwatch` on argv. Call at the top of the app's

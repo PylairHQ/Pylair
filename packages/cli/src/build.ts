@@ -58,6 +58,7 @@ import { fetchPython, stageEnv } from "./build/python.js";
 import { adHocSign, signStagedMacBinaries, signStagedWindowsBinaries } from "./build/sign.js";
 import { stageSource } from "./build/source.js";
 import { isWin, runTool } from "./build/util.js";
+import { currentRelease } from "./compat.js";
 import { assertUpdaterVersionSync } from "./update.js";
 import { formatDuration, formatSize, ui } from "./ui/index.js";
 import { wrapWarnings } from "./wrapconfig.js";
@@ -270,6 +271,15 @@ export async function build(opts: BuildOptions): Promise<void> {
     );
     // What the plugin reads at startup: the launcher command and the window options.
     if (wrap) writeRuntimeFile(join(resources, "pylair-wrap.json"), cfg, STAGED_APP);
+    // Support-bundle build provenance (decision 0015 section 4). The crate
+    // version is deliberately not written: the compiled plugin reports its
+    // own exact CARGO_PKG_VERSION, which also covers --local builds. npm and
+    // Python are ecosystem pins only the build can know.
+    const rel = currentRelease();
+    writeFileSync(
+      join(resources, "pylair-compat.json"),
+      JSON.stringify({ npm: rel.npm, python: rel.pylair }, null, 2) + "\n",
+    );
   });
 
   // External binaries (0014 sec. 1-2): stage single-file sidecars as

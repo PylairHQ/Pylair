@@ -9,7 +9,7 @@
  * `PythonError`, `ipc` and `CMD` is inside a function body.
  */
 
-import { BlobHandle, call, cancel, health, LimitExceededError, onApp, onHealth, onStderr, PERMISSION_DENIED, PermissionDeniedError, PythonError, stream } from "./index.js";
+import { BlobHandle, call, cancel, diagnostics, health, LimitExceededError, onApp, onHealth, onStderr, PERMISSION_DENIED, PermissionDeniedError, PythonError, stream } from "./index.js";
 import { CMD, ipc, liveTasks } from "./internal.js";
 
 // ---- installed-webview self-test --------------------------------------------
@@ -394,6 +394,17 @@ async function selfTestOwner(spec: SelfTestSpec): Promise<void> {
   });
   if (!healthArmed && checks["health"] === "ok")
     checks["health"] = "skipped: resolved plugin predates python_health";
+
+  // Support-bundle export (decision 0015): the installed app must prove
+  // the explicitly permissioned host command writes a local bundle. The
+  // CI leg validates the JSON shape again after the process exits.
+  await run("support-bundle", async () => {
+    const path = await diagnostics.bundle();
+    if (typeof path !== "string" || path.length === 0)
+      throw new Error(`bundle() returned ${JSON.stringify(path)}, expected a path`);
+    if (!path.includes("pylair-support-") || !path.endsWith(".json"))
+      throw new Error(`bundle path has unexpected shape: ${path}`);
+  });
   // App readiness (docs/decisions/0007): needs BOTH sides — the CI
   // fixture (pylair >= 0.1.0rc12 carries on_startup/loading/ready and
   // @expose(requires=)) and the host (crate >= 0.1.0-rc.20 carries

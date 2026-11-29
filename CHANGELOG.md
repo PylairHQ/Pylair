@@ -8,6 +8,21 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Release diagnostics (decision 0015, PR 3)
+
+- Support bundles can now be exported in-app through the explicitly
+  permissioned `pylair.diagnostics` client API. Export combines current,
+  rotated and watchdog shards with app, compatibility, operating-system and
+  live-health metadata; applies a second redaction pass; and writes the JSON
+  atomically without network access.
+- `bundle({ saveAs: true })` uses the native Save As dialog and cancel
+  resolves to `null`. `reveal(path)` opens the OS file manager only for
+  bundle files created by the host in the current session.
+- Both app templates handle `--pylair-diagnostics` before GUI startup,
+  producing an offline bundle with `health: null`, and grant the two
+  diagnostics permissions explicitly to the main window. The support-bundle
+  command remains outside `pylair:default`.
+
 ### Release diagnostics (decision 0015, PR 2)
 
 - Python stderr attribution is now negotiated end to end. The host sends

@@ -414,6 +414,95 @@ pub fn python_health_impl<R: Runtime>(
     Ok(v)
 }
 
+fn diagnostics_internal(message: impl Into<String>) -> ErrorObj {
+    ErrorObj {
+        code: protocol::INTERNAL,
+        message: message.into(),
+        data: None,
+    }
+}
+
+/// Create a support bundle (decision 0015 section 4). The path is local and
+/// no network is involved. `saveAs` uses the native save dialog; cancel is
+/// a null result rather than an error.
+#[tauri::command]
+async fn python_diagnostics_bundle<R: Runtime>(
+    window: tauri::WebviewWindow<R>,
+    reg: tauri::State<'_, Registry>,
+    rt: tauri::State<'_, PyRuntime>,
+    diag: tauri::State<'_, Option<crate::diagnostics::Diagnostics>>,
+    save_as: Option<bool>,
+) -> Result<Option<String>, ErrorObj> {
+    let Some(diag) = diag.as_ref() else {
+        return Err(diagnostics_internal("diagnostics storage is unavailable"));
+    };
+    let diag = diag.clone();
+    diag.flush().await;
+    let health = python_health_impl(&window, &reg, &rt)?;
+    let app = window.app_handle();
+    let conf = app.config();
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let input = crate::diagnostics::bundle::BundleInput {
+        app_name: conf
+            .product_name
+            .clone()
+            .unwrap_or_else(|| conf.identifier.clone()),
+        app_version: conf.version.clone().unwrap_or_else(|| "unknown".into()),
+        app_identifier: conf.identifier.clone(),
+        resource_dir: app.path().resource_dir().ok(),
+        install_dir,
+        app_data_dir: diag.app_data_dir(),
+        stderr_mode: diag.stderr_mode(),
+        health,
+    };
+    let download_dir = app.path().download_dir().ok();
+    let chooser = move |_initial: Option<std::path::PathBuf>, name: String| {
+        crate::diagnostics::bundle::rfd_save_as(download_dir.clone(), name)
+    };
+    let result = if save_as.unwrap_or(false) {
+        crate::diagnostics::bundle::export_bundle(&input, Some(&chooser))
+    } else {
+        crate::diagnostics::bundle::export_bundle(&input, None)
+    };
+    match result {
+        Ok(Some(path)) => {
+            diag.remember_bundle(&path);
+            Ok(Some(path.to_string_lossy().into_owned()))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => {
+            let message = format!("support bundle export failed: {e}");
+            diag.export_error_evidence(&message);
+            Err(diagnostics_internal(message))
+        }
+    }
+}
+
+/// Reveal a support bundle in the OS file manager. The host only reveals
+/// bundle paths it created in this process; arbitrary paths are refused.
+#[tauri::command]
+fn python_diagnostics_reveal(
+    diag: tauri::State<'_, Option<crate::diagnostics::Diagnostics>>,
+    path: String,
+) -> Result<(), ErrorObj> {
+    let Some(diag) = diag.as_ref() else {
+        return Err(diagnostics_internal("diagnostics storage is unavailable"));
+    };
+    let candidate = std::path::PathBuf::from(&path);
+    if !diag.is_session_bundle(&candidate) {
+        return Err(ErrorObj {
+            code: protocol::PERMISSION_DENIED,
+            message: "reveal is restricted to support bundles created by this app session".into(),
+            data: Some(json!({"path": "<redacted>"})),
+        });
+    }
+    crate::diagnostics::bundle::reveal_in_file_manager(&candidate)
+        .map_err(|e| diagnostics_internal(format!("could not reveal support bundle: {e}")))
+}
+
 /// The dev-only inspector snapshot (docs/inspector.md): the tap's call
 /// records plus a health snapshot, read-only. The inspector window is
 /// the ONLY window it answers — the tap is dev tooling, never a data
@@ -494,6 +583,8 @@ pub(super) fn invoke_handler<R: Runtime>(
             python_retry,
             python_state,
             python_health,
+            python_diagnostics_bundle,
+            python_diagnostics_reveal,
             python_shutdown,
             python_selftest_report,
             python_selftest_b_report,
@@ -517,6 +608,8 @@ pub(super) fn invoke_handler<R: Runtime>(
             python_retry,
             python_state,
             python_health,
+            python_diagnostics_bundle,
+            python_diagnostics_reveal,
             python_shutdown,
             python_selftest_report,
             python_selftest_b_report,

@@ -1183,6 +1183,60 @@ export const python = {
   onApp,
 };
 
+
+// ---- diagnostics support bundles (decision 0015) ----------------------------
+
+/** Options for `diagnostics.bundle()`. */
+export interface DiagnosticsBundleOptions {
+  /**
+   * Ask the host to open the native Save As dialog instead of writing the
+   * timestamped bundle beside the diagnostics log. A cancelled dialog
+   * resolves to `null`.
+   */
+  saveAs?: boolean;
+}
+
+/**
+ * Write a local support bundle and resolve to its path. The bundle contains
+ * the redacted diagnostics shards, the current `health()` snapshot, app and
+ * compatibility metadata; it is never uploaded by Pylair. With `saveAs` a
+ * native dialog suggests `pylair-support-<YYYYMMDD-HHMMSS>.json`, initially
+ * in Downloads when the OS exposes one, and cancel resolves `null`.
+ *
+ * The command is deliberately outside `pylair:default`: the app's main
+ * window capability must grant `pylair:allow-python-diagnostics-bundle`.
+ */
+async function diagnosticsBundle(
+  opts: DiagnosticsBundleOptions = {},
+): Promise<string | null> {
+  return (await ipc())
+    .invoke<string | null>(CMD.diagnosticsBundle, { saveAs: opts.saveAs === true })
+    .catch((e) => {
+      throw asPythonError(e);
+    });
+}
+
+/**
+ * Reveal a bundle created by this app session in the OS file manager.
+ * Windows selects it in Explorer, macOS reveals it in Finder, Linux opens
+ * its parent directory through xdg-open. The host refuses any path it did
+ * not create in this session, so this is not a general file-manager escape.
+ * The window must grant `pylair:allow-python-diagnostics-reveal`.
+ */
+async function diagnosticsReveal(path: string): Promise<void> {
+  await (await ipc())
+    .invoke<void>(CMD.diagnosticsReveal, { path })
+    .catch((e) => {
+      throw asPythonError(e);
+    });
+}
+
+/** Diagnostics support-bundle API. Nothing is uploaded automatically. */
+export const diagnostics = {
+  bundle: diagnosticsBundle,
+  reveal: diagnosticsReveal,
+};
+
 // ---- in-app updates (decision 0011) -----------------------------------------
 
 /** `update.check()`'s answer for an offerable update. */

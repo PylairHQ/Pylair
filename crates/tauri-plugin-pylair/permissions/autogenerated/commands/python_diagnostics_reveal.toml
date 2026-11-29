@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-python-diagnostics-reveal"
+description = "Enables the python_diagnostics_reveal command without any pre-configured scope."
+commands.allow = ["python_diagnostics_reveal"]
+
+[[permission]]
+identifier = "deny-python-diagnostics-reveal"
+description = "Denies the python_diagnostics_reveal command without any pre-configured scope."
+commands.deny = ["python_diagnostics_reveal"]
