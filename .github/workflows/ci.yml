@@ -70,6 +70,10 @@ jobs:
       # their checker and its fixture tests must run even on docs-only PRs.
       - run: node --test scripts/check-orientation-docs.test.mjs
       - run: node scripts/check-orientation-docs.mjs
+      # The sparse-checkout smoke test's ref resolution is unit-tested here
+      # (the empty-GITHUB_HEAD_REF-on-push regression cost every main push
+      # since #218); the end-to-end clone runs inside check-learn-ts.
+      - run: node --test scripts/check-learn-sparse.test.mjs
       # The learning-guide snippet drift check is dependency-free, so it runs
       # here even when the heavy suites skip a docs-only edit.
       - run: node scripts/check-learn-snippets.mjs
