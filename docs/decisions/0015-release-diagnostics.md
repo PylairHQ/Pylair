@@ -52,6 +52,8 @@ Recorded by the host:
 - health verdict changes only: transport `ok/missing/unknown`, loop
   `ok/busy/unknown`, state changes, and app component phase changes.
   Progress ticks and pong timestamps are not logged every interval;
+- diagnostics writer drop-count events when the bounded handoff queue
+  evicts records;
 - update events: download start/finish/failure, install start, pending
   window armed, ready marker, failed marker, watchdog start, update
   confirmation, rollback trigger and reason, rollback completion, and
@@ -131,15 +133,26 @@ one retained 1 MiB shard, so normal retention is at most about 2 MiB.
 The cap counts bytes, not lines. Rotation renames `events.jsonl` to
 `events.1.jsonl` after closing it, replacing the older shard.
 
-Crash safety is deliberately simple. A writer opens the file, appends a
-small batch, flushes, and closes it. It does not keep a file handle open
-across suspension, update replacement, or rotation. A process crash can
-leave a partial final line. Readers must tolerate that line and continue
-treating all complete lines before it as valid. A torn middle line from
-two writers racing is possible in principle; writers prevent it in the
-normal case by writing each record with one append operation after
-serializing the complete line, and readers skip undecodable lines rather
-than failing the bundle.
+Crash safety is deliberately simple. A dedicated diagnostics writer task
+in the host owns file writes. Producers enqueue complete serialized
+records into a bounded handoff queue of 512 records; they never open the
+file synchronously, and the stderr drain in particular never performs
+file I/O. The writer batches records and flushes when it has 256 records
+or 256 KiB of serialized JSON, or when the oldest unwritten record has
+waited 250 ms, whichever comes first. It also flushes on host shutdown
+and before creating a support bundle. Each flush opens the file,
+appends the batch, flushes, and closes it. The file handle does not
+stay open across suspension, update replacement, or rotation.
+
+The handoff queue is lossy rather than blocking. If it fills, the
+oldest unwritten records are evicted and the next batch includes a JSON
+drop-count record. A process crash can leave a partial final line.
+Readers must tolerate that line and continue treating all complete
+lines before it as valid. A torn middle line from two writers racing is
+possible in principle; writers prevent it in the normal case by writing
+each record with one append operation after serializing the complete
+line, and readers skip undecodable lines rather than failing the
+bundle.
 
 Multiple processes are handled by ownership, not by a daemon:
 
@@ -183,8 +196,77 @@ executor run under `contextvars.copy_context()`, because executor
 threads do not propagate context automatically.
 
 Python-level `sys.stdout` and `sys.stderr` writers are wrapped by the
-runtime. A line written while the variable is set produces an attributed
-diagnostic record:
+runtime. This cannot corrupt protocol frames: startup hygiene has already
+`dup()`ed real stdout into the private frame fd, pointed fd 1 at stderr,
+and assigned `sys.stdout = sys.stderr` before user code is imported.
+`print()` therefore writes to the stderr writer, never to the frame fd.
+The runtime installs one wrapper object and assigns it to both names so
+one write is captured once, not twice. Raw fd writes still bypass the
+wrapper by design.
+
+The wrapper is installed before user code runs but starts in pass-through
+mode: each write goes to the real stderr fd unchanged, with no extra
+buffering or reordering. This covers process startup and module import,
+when no host answer can have arrived yet, and preserves today's behavior
+exactly. No certain attribution is lost in this phase because the host
+sends no call before the capability advertisement.
+
+When the host advertises `diag_stderr`, the wrapper switches at the next
+write boundary. Bytes already passed through are never replayed. Bytes
+written after the switch are assembled into lines with the same 8 KiB
+encoded-byte cap and visible truncation rule as the fd drain. Each line
+is sent only as a `diag.stderr` frame, with `call_id` when the context
+variable is set. They are not written to the fd. The wrapper attributes
+a completed line only when every write composing it carried the same
+call context; mixed-context lines are unattributed. `flush()` or runtime
+shutdown emits any partial line as its own record because both are
+visibility boundaries. A partial line spanning the switch is split
+there rather than merged or replayed. There is no deduplication rule
+because each byte takes exactly one path.
+
+If the host never advertises the capability, the wrapper remains in
+pass-through mode and the runtime never sends `diag.stderr`. This is the
+required new-runtime/old-host case.
+
+The host advertises the capability as part of handshake completion:
+after accepting `hello`, and before forwarding any call for that
+generation, it sends the additive host-to-runtime notification
+`host.capabilities` with `{diag_stderr: true}`. It travels on the
+host-to-runtime control lane so it cannot arrive behind a data call.
+Unknown notifications are ignored both directions, so an old runtime
+tolerates the advertisement; a new runtime paired with an old host
+simply never receives it. PR 2 must put both `host.capabilities` and
+`diag.stderr` into `docs/protocol-v1.md` in the same commit. The
+protocol version does not bump.
+
+A host that understands `diag.stderr` treats each frame as the
+Python-attributed form of the existing stderr stream. It applies the same
+8 KiB encoded-byte cap and truncation rule, then injects the line into
+the same host stderr fan-out an fd-drained line uses. Existing consumers
+(`pylair://stderr`, the inspector, and the dev-terminal mirror) receive
+the same plain line they would have received from the fd; the diagnostics
+log records that line plus attribution metadata. The externally emitted
+`pylair://stderr` payload remains the plain line. fd draining continues
+unconditionally for C extensions, subprocesses, raw `os.write` calls,
+and anything written before negotiation; those lines are recorded as
+unattributed host-observed stderr. Because Python-level lines no longer
+reach the fd after negotiation, they are not recorded twice.
+
+`diag.stderr` is not stream traffic and consumes no stream credit. The
+host-to-runtime control lane that carries `stream.credit` is not
+involved; diagnostic frames travel in the opposite direction. They use
+a dedicated runtime diagnostic queue feeding the shared frame writer as
+the lowest-priority outbound lane. Non-diagnostic protocol frames
+dequeue ahead of diagnostics, so queued diagnostic volume cannot delay
+call results, stream chunks, pongs, or blob registrations. The queue is
+bounded to 512 lines, each already capped at 8 KiB. Enqueueing never
+blocks the event loop or an executor thread. Overflow evicts the oldest
+undelivered line, counts evictions, and emits `[dropped N stderr
+lines]` before the next surviving line, matching the fd-drain marker. A
+full diagnostic queue never fails a call and never triggers the
+outbound host-not-draining tripwire.
+
+An attributed diagnostic record has the form:
 
 ```json
 {"v":1,"kind":"stderr","line":"Traceback ...","call_id":42,"attribution":"certain"}
@@ -208,15 +290,7 @@ certain:
 - threads started without copying the parent context;
 - output emitted after the call context has exited.
 
-This is an additive protocol change. Add an optional runtime-to-host
-notification, `diag.stderr` with `{line, call_id?}`. Unknown
-notifications are already ignored both directions, so an old host ignores
-it and an old runtime never sends attributed lines. The protocol version
-does not bump, but `docs/protocol-v1.md` must change in the same
-implementation PR because the frame becomes part of the contract. Raw fd
-draining remains mandatory for C extensions and subprocesses; those
-lines are recorded as unattributed host-observed stderr. The inspector
-must never present a time-window line as certain.
+The inspector must never present a time-window line as certain.
 
 App-defined events use a separate Python API, not stderr parsing:
 
@@ -254,10 +328,18 @@ the hidden offline mode.
 There are three ways to produce it:
 
 1. **Application action:** the app calls `pylair.diagnostics.bundle()`
-   from the client. The host collects the current health snapshot and
-   diagnostics shards, writes the JSON file beside the log, and returns
-   the path. Developers are expected to expose this as a menu item such
-   as "Create support bundle".
+   from the client. By default the host collects the current health
+   snapshot and diagnostics shards, writes the JSON file beside the log,
+   and returns the path. `bundle({ saveAs: true })` instead opens the
+   existing native `rfd` Save As dialog with a timestamped
+   `pylair-support.json` filename, using Downloads as the initial
+   directory when available. Cancelling the dialog resolves `null`;
+   choosing a destination writes there and returns that path. Developers
+   are expected to expose this as a menu item such as "Create support
+   bundle"; the example should prefer Save As and then offer "Reveal in
+   folder" after creation. When Save As is not used, "Reveal in folder"
+   is the documented way to present the returned path. End users should
+   never have to browse the app-data directory manually.
 2. **Offline fallback:** running the app with `--pylair-diagnostics`
    enters a hidden mode before GUI initialization, following the
    `--pylair-upwatch` precedent. It writes the bundle from the files on
@@ -278,9 +360,16 @@ applied.
 
 ## 5. Developer controls and reading
 
-Diagnostics are on by default in release builds. Without that default,
-the first incident is still undiagnosable. The surface is configured in
-`tauri.conf.json`, because the host owns the files and the process:
+Diagnostics are on by default in release builds and in `pylair dev`.
+Without that default, the first incident is still undiagnosable. In
+development the host writes to the dev run's app data directory, normally
+the same per-user identifier directory the installed app will use, with
+the debug-only `PYLAIR_APP_DATA_DIR` override still honored. This lets
+developers exercise support-bundle creation before shipping. The
+inspector remains the richer development tool; the diagnostics log is
+the smaller durable record and the bundle source. The surface is
+configured in `tauri.conf.json`, because the host owns the files and the
+process:
 
 ```json
 {
@@ -298,14 +387,17 @@ the first incident is still undiagnosable. The surface is configured in
 }
 ```
 
-`enabled: false` disables the release log except errors while writing a
-support bundle. `stderr` accepts `redacted`, `off`, or `full`; `full` is
-an explicit developer opt-in and is called out in the generated privacy
-text as increased risk. `maxBytes` is clamped to a small range so a typo
-cannot produce unbounded logs. `retainedFiles` is capped. `appEvents`
-controls only app-defined events, never host lifecycle or update events.
-`pyproject.toml` is not the owner of these knobs in v1; it travels with
-Python source, while release diagnostics are a host packaging concern.
+`enabled: false` turns off routine diagnostic logging. The narrow
+exception is bundle export itself: an export error may still be written
+so a failed or partial export leaves evidence, but this does not
+re-enable routine logging. `stderr` accepts `redacted`, `off`, or
+`full`; `full` is an explicit developer opt-in and is called out in the
+generated privacy text as increased risk. `maxBytes` is clamped to a
+small range so a typo cannot produce unbounded logs. `retainedFiles` is
+capped. `appEvents` controls only app-defined events, never host
+lifecycle or update events. `pyproject.toml` is not the owner of these
+knobs in v1; it travels with Python source, while release diagnostics
+are a host packaging concern.
 
 Reading is deliberately plain:
 
@@ -327,14 +419,16 @@ Developers can adapt this text for their own privacy policy:
 > data directory. The log records application lifecycle, restart, health,
 > update, and error information needed to diagnose failures. Python error
 > output may be included after automated redaction of common credential,
-> token, email, path, and URL-query patterns. It does not intentionally
-> record call payloads, file contents, environment variables, binary blob
-> contents, passwords, access tokens, or signing keys. The log is size
-> limited and older entries are rotated away. It is not uploaded
-> automatically. A support bundle is created only when you choose to create
-> it, and sharing that file with the developer is your choice. Because
-> application error output can sometimes mention user data in unexpected
-> ways, you may review the bundle before sending it.
+> token, email, path, and URL-query patterns. App-defined diagnostic
+> events are chosen by the developer and may include application data the
+> developer chooses to log. The log does not intentionally record call
+> payloads, file contents, environment variables, binary blob contents,
+> passwords, access tokens, or signing keys. The log is size limited and
+> older entries are rotated away. It is not uploaded automatically. A
+> support bundle is created only when you choose to create it, and sharing
+> that file with the developer is your choice. Because application error
+> output can sometimes mention user data in unexpected ways, you may
+> review the bundle before sending it.
 
 Applications that set `stderr: "full"` must not use the redacted wording
 without adjusting it.
@@ -402,23 +496,33 @@ Explicitly out of scope:
    redaction rules and tests, rotation with the Windows-safe lock,
    lifecycle/generation/restart/breaker/health-verdict recording, and
    update-event recording. Unit tests cover partial lines, caps,
-   rotation, redaction, concurrent writers and lock staleness.
+   rotation, redaction, concurrent writers and lock staleness, batch
+   flush triggers, and proof that the stderr drain never performs file
+   I/O.
 2. **Runtime and protocol PR: attribution.** `docs/protocol-v1.md` gains
-   the additive diagnostic notification in the same commit. The Python
-   runtime adds the call-id context variable, copy-context executor
-   behavior, stdout/stderr writer wrapping, and `pylair.diagnostic`.
-   Host decoding records certain attribution. Tests cover async calls,
-   sync executor calls, threads without copied context, raw fd writes,
-   cancellation and stream calls.
+   `host.capabilities` and the additive `diag.stderr` notification in the
+   same commit. The Python runtime adds the call-id context variable,
+   copy-context executor behavior, single stdout/stderr writer wrapping,
+   the lossy low-priority diagnostic queue, and `pylair.diagnostic`.
+   Host decoding records certain attribution and re-emits the plain line
+   into the existing stderr fan-out. Tests cover async calls, sync
+   executor calls, threads without copied context, raw fd writes,
+   cancellation and stream calls, drop-oldest markers, and the
+   negotiation matrix: advertised hosts receive each Python-level line
+   exactly once as a frame, while a new runtime paired with a host that
+   never advertises the capability keeps today's fd behavior and sends
+   no `diag.stderr` frames.
 3. **Support bundle PR:** the host collection command, client
-   `pylair.diagnostics.bundle()`, hidden `--pylair-diagnostics` entry in
-   the template, offline health `null` behavior, OS/version/compat
-   manifest, second-pass export redaction, and acceptance coverage that
-   creates a bundle in an installed app without opening a window.
+   `pylair.diagnostics.bundle()` with default-path and `saveAs` behavior,
+   hidden `--pylair-diagnostics` entry in the template, offline health
+   `null` behavior, OS/version/compat manifest, second-pass export
+   redaction, and acceptance coverage that creates a bundle in an
+   installed app without opening a window.
 4. **CLI and docs PR:** `pylair diagnostics show`, filtering and
-   attribution labels in output, template menu-item example, developer
-   documentation, privacy copy, README update, and docs-index links.
-   The CLI suite covers malformed and partial bundles.
+   attribution labels in output, the template menu-item example with
+   Save As and "Reveal in folder", developer documentation, privacy copy,
+   README update, and docs-index links. The CLI suite covers malformed
+   and partial bundles.
 
 PR order is 1, then 2, then 3 and 4. PRs 3 and 4 can combine if small.
 No publish workflow is part of the decision itself; versioning follows
