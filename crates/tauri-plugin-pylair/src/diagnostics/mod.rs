@@ -179,6 +179,7 @@ pub struct DiagnosticsWriter {
     app_data_dir: PathBuf,
     config: DiagnosticsConfig,
     shared: Arc<Shared>,
+    rotation_dropped_records: u64,
 }
 
 pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, DiagnosticsWriter) {
@@ -203,6 +204,7 @@ pub fn start(app_data_dir: PathBuf, config: DiagnosticsConfig) -> (Diagnostics, 
             app_data_dir,
             config,
             shared,
+            rotation_dropped_records: 0,
         },
     )
 }
@@ -435,22 +437,59 @@ fn try_rotate(dir: &Path, retained: u64) -> io::Result<bool> {
     Ok(true)
 }
 
-fn write_batch(dir: &Path, config: &DiagnosticsConfig, batch: &[String]) -> io::Result<()> {
+#[derive(Debug, Default)]
+struct BatchWriteOutcome {
+    dropped: bool,
+    rotation_succeeded: bool,
+    rotation_unavailable: bool,
+    marker_written: bool,
+}
+
+fn write_batch(
+    dir: &Path,
+    config: &DiagnosticsConfig,
+    batch: &[String],
+    recovery_marker: Option<&str>,
+) -> io::Result<BatchWriteOutcome> {
     if batch.is_empty() {
-        return Ok(());
+        return Ok(BatchWriteOutcome::default());
     }
     fs::create_dir_all(dir)?;
     let bytes: usize = batch.iter().map(String::len).sum();
     let current = dir.join(EVENTS_FILE);
-    let len = fs::metadata(&current).map(|m| m.len()).unwrap_or(0);
+    let mut len = fs::metadata(&current).map(|m| m.len()).unwrap_or(0);
+    let mut outcome = BatchWriteOutcome::default();
     if len > 0 && len + bytes as u64 > config.max_bytes {
         // A live other process or a Windows-open file can refuse rotation.
-        // Appending anyway is deliberate: diagnostics must never block.
-        let _ = try_rotate(dir, config.retained_files);
+        // Appending meanwhile is deliberate, but only up to the hard ceiling.
+        match try_rotate(dir, config.retained_files) {
+            Ok(true) => {
+                outcome.rotation_succeeded = true;
+                len = 0;
+            }
+            Ok(false) | Err(_) => outcome.rotation_unavailable = true,
+        }
+    }
+    let hard_ceiling = config.max_bytes.saturating_mul(2);
+    if outcome.rotation_unavailable && len + bytes as u64 > hard_ceiling {
+        outcome.dropped = true;
+        return Ok(outcome);
+    }
+
+    let mut payload = String::with_capacity(bytes + recovery_marker.map_or(0, str::len));
+    if outcome.rotation_succeeded {
+        if let Some(marker) = recovery_marker {
+            payload.push_str(marker);
+            outcome.marker_written = true;
+        }
+    }
+    for line in batch {
+        payload.push_str(line);
     }
     let mut f = OpenOptions::new().create(true).append(true).open(current)?;
-    f.write_all(batch.concat().as_bytes())?;
-    f.flush()
+    f.write_all(payload.as_bytes())?;
+    f.flush()?;
+    Ok(outcome)
 }
 
 /// Torn-line tolerant JSONL reader shared by tests now and the CLI in PR 4.
@@ -530,8 +569,15 @@ impl DiagnosticsWriter {
         if !self.shared.enabled {
             return;
         }
-        if let Err(e) = import_upwatch(&self.app_data_dir, &self.dir, &self.shared.seq) {
-            self.note_failure("upwatch import", e);
+        let app_data_dir = self.app_data_dir.clone();
+        let dir = self.dir.clone();
+        let shared = self.shared.clone();
+        match tokio::task::spawn_blocking(move || import_upwatch(&app_data_dir, &dir, &shared.seq))
+            .await
+        {
+            Ok(Err(e)) => self.note_failure("upwatch import", e),
+            Err(e) => self.note_failure("upwatch import", io::Error::other(e)),
+            Ok(Ok(())) => {}
         }
         let mut batch: Vec<String> = Vec::new();
         let mut batch_bytes = 0usize;
@@ -588,7 +634,7 @@ impl DiagnosticsWriter {
             let aged = deadline.is_some_and(|d| tokio::time::Instant::now() >= d);
             let must_write = full || aged || flush_tx.is_some() || shutdown_tx.is_some();
             if !batch.is_empty() && must_write {
-                self.write(std::mem::take(&mut batch));
+                self.write(std::mem::take(&mut batch)).await;
                 batch_bytes = 0;
                 deadline = None;
             }
@@ -612,9 +658,43 @@ impl DiagnosticsWriter {
         }
     }
 
-    fn write(&mut self, batch: Vec<String>) {
-        if let Err(e) = write_batch(&self.dir, &self.config, &batch) {
-            self.note_failure("write", e);
+    async fn write(&mut self, batch: Vec<String>) {
+        let record_count = batch.len() as u64;
+        let recovery_marker = (self.rotation_dropped_records > 0).then(|| {
+            let seq = self.shared.seq.fetch_add(1, Ordering::Relaxed) + 1;
+            object_with_fields(
+                seq,
+                "host",
+                "diagnostics",
+                None,
+                json!({
+                    "event": "rotation_dropped",
+                    "line": format!(
+                        "[diagnostics: {} records dropped, rotation unavailable]",
+                        self.rotation_dropped_records
+                    ),
+                    "dropped": self.rotation_dropped_records,
+                }),
+            )
+        });
+        let dir = self.dir.clone();
+        let config = self.config.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            write_batch(&dir, &config, &batch, recovery_marker.as_deref())
+        })
+        .await;
+        match result {
+            Ok(Ok(outcome)) => {
+                if outcome.dropped {
+                    self.rotation_dropped_records += record_count;
+                    self.shared.failures.fetch_add(1, Ordering::Relaxed);
+                }
+                if outcome.marker_written {
+                    self.rotation_dropped_records = 0;
+                }
+            }
+            Ok(Err(e)) => self.note_failure("write", e),
+            Err(e) => self.note_failure("write", io::Error::other(e)),
         }
     }
 
@@ -818,33 +898,33 @@ mod tests {
         let writer = tokio::spawn(w.run());
         let large = "x".repeat(BATCH_BYTES);
         d.stderr(None, &large);
-        for _ in 0..20 {
-            tokio::task::yield_now().await;
-            if !read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE)).is_empty() {
-                break;
+        let path = dir.join("diagnostics").join(EVENTS_FILE);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while read_jsonl_lossy(&path).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }
-        assert!(!read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE)).is_empty());
+        })
+        .await
+        .expect("full byte batch did not flush without an explicit flush");
         d.shutdown().await;
         writer.await.unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn oldest_record_flushes_after_250ms() {
         let dir = tmp("timer");
         let (d, w) = start(dir.clone(), DiagnosticsConfig::default());
         let writer = tokio::spawn(w.run());
         d.host("timed", None, json!({}));
-        tokio::task::yield_now().await;
-        tokio::time::advance(BATCH_WAIT + Duration::from_millis(1)).await;
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-            if !read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE)).is_empty() {
-                break;
+        let path = dir.join("diagnostics").join(EVENTS_FILE);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while read_jsonl_lossy(&path).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }
-        assert!(!read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE)).is_empty());
+        })
+        .await
+        .expect("oldest record did not flush at the batching deadline");
         d.shutdown().await;
         writer.await.unwrap();
         let _ = fs::remove_dir_all(dir);
@@ -879,6 +959,61 @@ mod tests {
         writer.await.unwrap();
         let rows = read_jsonl_lossy(&dir.join("diagnostics").join(EVENTS_FILE));
         assert_eq!(rows[0]["line"], "password=hunter2");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn spawn_live_child() -> std::process::Child {
+        for program in ["python3", "python"] {
+            if let Ok(child) = std::process::Command::new(program)
+                .arg("-c")
+                .arg("import time; time.sleep(30)")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                return child;
+            }
+        }
+        panic!("python is required for the live-lock diagnostics test");
+    }
+
+    #[tokio::test]
+    async fn rotation_unavailable_drops_at_hard_ceiling_and_marks_recovery() {
+        let dir = tmp("rotation-blocked");
+        let diag_dir = dir.join("diagnostics");
+        fs::create_dir_all(&diag_dir).unwrap();
+        fs::write(diag_dir.join(EVENTS_FILE), "x".repeat(119) + "\n").unwrap();
+        let mut child = spawn_live_child();
+        fs::write(
+            diag_dir.join(LOCK_FILE),
+            json!({"pid": child.id(), "bootTime": unix_ms()}).to_string(),
+        )
+        .unwrap();
+        let (d, w) = start(
+            dir.clone(),
+            DiagnosticsConfig {
+                max_bytes: 100,
+                ..Default::default()
+            },
+        );
+        let writer = tokio::spawn(w.run());
+        d.host("dropped-one", None, json!({}));
+        d.flush().await;
+        assert_eq!(d.failure_count(), 1);
+        assert_eq!(fs::metadata(diag_dir.join(EVENTS_FILE)).unwrap().len(), 120);
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        d.host("after-recovery", None, json!({}));
+        d.flush().await;
+        let rows = read_jsonl_lossy(&diag_dir.join(EVENTS_FILE));
+        assert!(rows
+            .iter()
+            .any(|v| { v["line"] == "[diagnostics: 1 records dropped, rotation unavailable]" }));
+        assert!(rows.iter().any(|v| v["kind"] == "after-recovery"));
+        d.shutdown().await;
+        writer.await.unwrap();
         let _ = fs::remove_dir_all(dir);
     }
 }
