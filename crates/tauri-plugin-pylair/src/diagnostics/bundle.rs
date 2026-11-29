@@ -60,15 +60,23 @@ fn normalize_path(path: &Path) -> PathBuf {
 }
 
 fn slash_variants(path: &Path) -> Vec<String> {
-    let s = normalize_path(path).to_string_lossy().into_owned();
-    let mut out = vec![s.clone()];
-    let slashes = s.replace('\\', "/");
-    if slashes != s {
-        out.push(slashes);
+    let original = path.to_string_lossy().into_owned();
+    let canonical = normalize_path(path).to_string_lossy().into_owned();
+    let mut bases = vec![original];
+    if !bases.contains(&canonical) {
+        bases.push(canonical);
     }
-    let backslashes = s.replace('/', "\\");
-    if backslashes != s && !out.contains(&backslashes) {
-        out.push(backslashes);
+    let mut out = Vec::new();
+    for base in bases {
+        for variant in [
+            base.clone(),
+            base.replace('\\', "/"),
+            base.replace('/', "\\"),
+        ] {
+            if !out.contains(&variant) {
+                out.push(variant);
+            }
+        }
     }
     out.sort_by_key(String::len);
     out.reverse();
