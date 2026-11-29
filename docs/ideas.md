@@ -42,3 +42,6 @@ from this file — promote to a milestone or a decision doc first.
   by switching to product evidence (boots/*.json / update.state). Scenario c
   needs the same treatment for the restored-v2 boot (observed as a 300s
   timeout flake in PR #212's CI).
+- Deliberate major dependency upgrades now available, each as its own PR:
+  TypeScript 7; Vite 8 together with plugin-react 6; ureq 3; sha2 0.11;
+  base64 0.23; windows-sys 0.61.
