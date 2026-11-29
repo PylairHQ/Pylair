@@ -1011,7 +1011,11 @@ jobs:
             for f in /tmp/wst-deb.log /tmp/wst-appimage.log; do
               # No single quotes here — this whole block is inside the
               # single-quoted bash -c docker script.
-              if grep -q "stderr-delivery.*skipped" "$f"; then
+              # Anchored like every sibling check: an unanchored
+              # stderr-delivery.*skipped spans the whole compact-JSON line
+              # and false-matches when a LATER probe (support-bundle on a
+              # grant-less scaffold) legitimately skips.
+              if grep -q "\"stderr-delivery\":\"skipped" "$f"; then
                 echo "stderr-delivery skipped on a --local leg — probe must run here" >&2
                 exit 1
               fi
