@@ -173,7 +173,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "model2vec", specifier = "==0.10.0" },
-    { name = "pylair", specifier = "==0.1.0rc22" },
+    { name = "pylair", specifier = "==0.1.0rc23" },
 ]
 
 [[package]]
@@ -415,11 +415,11 @@ wheels = [
 
 [[package]]
 name = "pylair"
-version = "0.1.0rc22"
+version = "0.1.0rc23"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a3/66/df34b7aafadbd5f6c587dd7905ab0965569b87e1e0d089f42ad20526cb20/pylair-0.1.0rc22.tar.gz", hash = "sha256:13ba222ab836637f17cd19b6fec1eacc3cb83efd292bf4e1077ca2923f24164f", size = 333247, upload-time = "2026-11-28T12:13:15.113Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/fa/c6d180018be0070b3e87c1555c002caf4ce3432c9299fd02ce513df5ef2e/pylair-0.1.0rc23.tar.gz", hash = "sha256:9603a1654466934fd8aaf04cbfabee159d6e20a1f3d93181283348662f60a8c4", size = 343028, upload-time = "2026-11-29T22:36:38.634Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/c5/c94abf34121212a02cf54b2a018f41c6f522deee667169ebf2234fd01280/pylair-0.1.0rc22-py3-none-any.whl", hash = "sha256:34632f6aedaf5e116d7c71dfc5eee39e4c9401753262a69bc32333c875ea8ff0", size = 130733, upload-time = "2026-11-28T12:13:13.788Z" },
+    { url = "https://files.pythonhosted.org/packages/de/79/9e3889efcf38aaa70890dc624e8a71fec09fa247c1382dfc843a338d4031/pylair-0.1.0rc23-py3-none-any.whl", hash = "sha256:b1c710724c14c3489b95ffb5ac7660ea614ca10fc7b5166ecce511ba1b6fb98f", size = 137434, upload-time = "2026-11-29T22:36:37.327Z" },
 ]
 
 [[package]]

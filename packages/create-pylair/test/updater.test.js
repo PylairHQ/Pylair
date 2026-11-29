@@ -95,6 +95,11 @@ describe("create-pylair --with-updater", () => {
     );
     // app.updater() panics without the plugin's managed UpdaterState.
     assert.match(lib, /\.plugin\(tauri_plugin_updater::Builder::new\(\)\.build\(\)\)/);
+    assert.ok(
+      lib.indexOf("update_watchdog_entry") < lib.indexOf("diagnostics_entry"),
+      "the offline diagnostics dispatch follows the upwatch dispatch",
+    );
+
     // Cargo.lock ships unchanged: it pins the default dep set (incl. the
     // pylair crate); the added plugin resolves on first cargo build. Same
     // app name — the lock records the root package name.
@@ -117,7 +122,12 @@ describe("create-pylair --with-updater", () => {
     assert.match(cargo, /tauri-plugin-pylair = \{ .+features = \["updater"\] \}/);
     const lib = readFileSync(join(cwd, "wrap-up/src-tauri/src/lib.rs"), "utf-8");
     assert.match(lib, /update_watchdog_entry::<tauri::Wry>\(&tauri::generate_context!\(\)\)/);
+    assert.match(lib, /diagnostics_entry::<tauri::Wry>\(&tauri::generate_context!\(\)\)/);
     assert.match(lib, /\.plugin\(tauri_plugin_updater::Builder::new\(\)\.build\(\)\)/);
+    assert.ok(
+      lib.indexOf("update_watchdog_entry") < lib.indexOf("diagnostics_entry"),
+      "wrap offline diagnostics dispatch follows the upwatch dispatch",
+    );
   });
 
   test("default scaffold output is byte-identical to the golden", () => {

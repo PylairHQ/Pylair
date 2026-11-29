@@ -1,25 +1,27 @@
 # Handoff
 
-Last rewritten 2026-11-29 for the rc.38 train against `main` at
-`e6deaa5` (after PR 224). Current npm train: `0.1.0-rc.38`. The
+Last rewritten 2026-11-29 for the rc.39 train against `main` at
+`609fed5` (after PR 243). Current npm train: `0.1.0-rc.39`. The
 "Where the tree is", release-order and standing-rules sections are
 current. Everything under "Train history" is historical evidence, not a
 statement of what is in flight.
 
 ## Where the tree is
 
-rc.38 is published on every registry:
+rc.39 is published on every registry:
 
 | Registry package | Published version |
 |---|---|
-| `tauri-plugin-pylair` on crates.io | `0.1.0-rc.29` |
-| `pylair` on PyPI | `0.1.0rc22` |
+| `tauri-plugin-pylair` on crates.io | `0.1.0-rc.30` |
+| `pylair` on PyPI | `0.1.0rc23` |
 | `pylair-ollama` on PyPI | `0.1.0rc3` |
-| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.38` |
+| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.39` |
 
-No release train is in flight. The next train starts from a clean
-`main`; bump, pins, publish and acceptance steps follow "Release order"
-below.
+The rc.39 train is in flight at this revision: the crate and PyPI
+publishes are live, the npm trio publish and the post-publish registry
+acceptance remain (steps in the rc.39 train-history entry below). The
+next train starts from a clean `main`; bump, pins, publish and
+acceptance steps follow "Release order" below.
 
 The standing rules do not move per train: humans dispatch every publish;
 agents stop at green CI and a prepared commit; scaffold pins, template
@@ -99,24 +101,6 @@ cover the bundled CPython.
 
 Between a pin-bump commit and the actual publishes, pack-mode acceptance
 is expected red (it resolves the pins from the live registries).
-
-### Next pins PR (rc.39): restore the diagnostics template wiring
-
-The rc.39 release prep pulled the diagnostics surface out of both
-templates so they compile against published crate rc.29: the
-`pylair:allow-python-diagnostics-bundle` and
-`pylair:allow-python-diagnostics-reveal` capability lines and the
-`diagnostics_entry` dispatch at the top of each template's `run()`
-(decision 0015 wants the dispatch AFTER the updater watchdog dispatch -
-restore the ordering assertions in `updater.test.js` too). Once crate
-rc.30 is live on crates.io, the pins PR must:
-
-1. re-add the two permission lines and the `diagnostics_entry` dispatch
-   to both templates (default and wrap) and regenerate the golden;
-2. confirm the ci.yml acceptance scaffold legs log full live + hidden
-   bundle validation again, not "bundle validation deferred" - the gate
-   keys off the scaffolded app's own capabilities, so it resumes by
-   itself once the grant is back.
 
 ## Standing rules
 
@@ -745,6 +729,31 @@ below was skipped for rc.20 only.
   2. the npm trio under `--tag next`;
   3. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.38`.
+
+  The rc.39 train is the release-diagnostics train (decision 0015, PRs
+  238-242). PR 243 was the release prep: it fixed main CI (the
+  sparse-checkout smoke test cloned with an empty `--branch` on push
+  events, red since #218) and pack-mode registry acceptance (red since
+  #241) by pulling the diagnostics wiring - the two capability
+  permissions and the `diagnostics_entry` dispatch - out of both
+  templates so they compile against published crate rc.29, gating the
+  acceptance bundle validation on each scaffolded app's own
+  capabilities, and adding the template-permissions tag test so a
+  template that outruns the published crate fails in the PR instead of
+  on main. It bumped the crate to `0.1.0-rc.30` and pylair to
+  `0.1.0rc23`; both publishes are live. This pins PR moves every
+  scaffold-facing surface in one pass - npm trio `0.1.0-rc.39`, crate
+  pin `=0.1.0-rc.30`, pylair `0.1.0rc23`, both template Cargo.locks and
+  all five learning examples regenerated - and restores the deferred
+  diagnostics wiring to both templates exactly as PR 241 wrote it, so
+  scaffold legs run full live + hidden bundle validation again.
+  Remaining order:
+
+  1. pack-mode acceptance green on this commit (crate rc.30 and pylair
+     rc.23 are already live);
+  2. the npm trio under `--tag next`;
+  3. registry acceptance with `source=registry` and
+     `expect_version 0.1.0-rc.39`.
 
 ### Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
 

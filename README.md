@@ -143,7 +143,7 @@ Release candidate. `pylair` and `pylair-ollama` are on PyPI,
 Install RCs with **exact pins**, not `--pre`:
 
 ```sh
-pip install pylair==0.1.0rc22 pylair-ollama==0.1.0rc3
+pip install pylair==0.1.0rc23 pylair-ollama==0.1.0rc3
 ```
 
 `--pre` opts *every* package in the install into prereleases. It can
@@ -151,8 +151,8 @@ pull your dependencies into unstable versions and break for reasons
 unrelated to this project. Exact pins avoid that.
 
 Each package versions independently across registries: the numbers
-won't match (`pylair` at `0.1.0rc22`, npm packages at `0.1.0-rc.38`, the
-crate at `0.1.0-rc.29`). Check each registry for its latest RC.
+won't match (`pylair` at `0.1.0rc23`, npm packages at `0.1.0-rc.39`, the
+crate at `0.1.0-rc.30`). Check each registry for its latest RC.
 
 ## Debugging
 
