@@ -319,3 +319,47 @@ fn disabled_config_is_inert() {
     assert!(!dir.join("events.jsonl").exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn health_verdict_changes_recorded_once_not_per_tick() {
+    // A healthy generation pings every 5s in production config; here the
+    // ping interval is short so several ticks pass. Health records must
+    // appear only when a verdict CHANGES - never one per tick.
+    let dir = tempdir("healthdedupe");
+    let (diag, fut) = tauri_plugin_pylair::diagnostics::start(
+        dir.clone(),
+        None,
+        DiagnosticsConfig::default(),
+    );
+    let writer = tokio::spawn(fut);
+    let (ev_tx, _ev_rx) = event_pair(256);
+    let mut cfg = config_with_diag(diag.clone());
+    cfg.ping_interval = Duration::from_millis(100);
+    let (h, actor) = spawn(spec(FAKE_READY), cfg, ev_tx);
+    tokio::spawn(actor);
+    wait_state(&h, State::Ready).await;
+    // Let several ping ticks pass (event-based: wait for a few hundred
+    // ms of wall time is unavoidable here since ticks are time-driven,
+    // but the ASSERTION is on record counts, not timing).
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    let _ = h.shutdown().await;
+    drop(diag);
+    writer.await.unwrap();
+    let recs = read_jsonl_file(&dir.join("events.jsonl"));
+    let health_recs: Vec<&Value> = recs.iter().filter(|r| r["kind"] == "health").collect();
+    // Five ticks of a healthy runtime produce at most the initial
+    // verdict-establishing changes - certainly never one per tick.
+    assert!(
+        health_recs.len() <= 3,
+        "health records are change-only, got {} in ~5 ticks",
+        health_recs.len()
+    );
+    // And no two consecutive records carry the identical verdict payload.
+    for pair in health_recs.windows(2) {
+        assert_ne!(
+            pair[0]["liveness"], pair[1]["liveness"],
+            "consecutive identical health verdicts must not be recorded"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
