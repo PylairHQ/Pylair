@@ -1,6 +1,6 @@
 # 0012: Pydantic v2 models in the typed bridge
 
-Status: accepted (spike: `spikes/p0-pydantic` — every claim below cites
+Status: accepted, implemented (spike: `spikes/p0-pydantic`; every claim below cites
 output reproducible by running the spike scripts; see §Evidence index).
 Accepted after the review-mandated strict-mode matrix (`q7`/`q8`) settled
 §4; identical results on CPython 3.15 and the bundled 3.12.

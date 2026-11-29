@@ -43,7 +43,8 @@ sequence for newcomers, beginning with [your first app](learn/01-first-app.md).
 
 ## History and ideas
 
-- [decisions/](decisions/): numbered decision records (0000-0014).
+- [decisions/](decisions/): numbered decision records (0000-0014), with
+  the status convention in [decisions/README.md](decisions/README.md).
 - [design/](design/): design notes that outgrew a decision record.
 - [ideas.md](ideas.md): parked ideas, not committed scope.
 

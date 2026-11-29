@@ -30,8 +30,23 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `docs/` | protocol-v1, cancellation, codegen, build, security, wrap-mode brief, `decisions/` records, `ideas.md`, `maintainers/` (PROJECT_BRIEF, HANDOFF) |
 | `integrations/ollama` | optional `pylair-ollama` package (never a core dependency) |
 | `scripts/` | `dogfood-windows.ps1` — lifecycle containment dogfood |
-| `spikes/` | `m0-packaging`, `w0-wrap` — throwaway spikes kept for evidence |
-| `.github/workflows/` | `ci.yml`, `acceptance-registry.yml`, `m0-spike.yml` (weekly + manual), `publish-crates.yml`, `release.yml` (PyPI), `publish-npm.yml` |
+| `spikes/` | throwaway spike evidence; see `spikes/README.md` |
+| `.github/workflows/` | CI and release automation; see [Workflows](#workflows) |
+
+## Workflows
+
+| Workflow | What it does and when it runs |
+|---|---|
+| `ci.yml` | Builds, tests and installer-acceptance across Linux, Windows and macOS on pull requests and pushes to main. |
+| `acceptance-registry.yml` | Scaffolds and self-tests packed or published artifacts; Linux and Windows on relevant pushes, full matrix on manual dispatch. |
+| `acceptance-update.yml` | Builds signed updater variants and proves install, update and rollback on all three OSes when updater-owned paths change; also manual. |
+| `audit.yml` | Runs cargo, pnpm and pip dependency audits weekly and on demand; never a PR gate. |
+| `bench.yml` | Runs the three-layer latency bench on all three OSes; manual only. |
+| `m0-spike.yml` | Re-runs the M0 packaging spike weekly and on demand as evidence, not a merge gate. |
+| `publish-crates.yml` | Publishes `tauri-plugin-pylair` to crates.io by manual dispatch with OIDC trusted publishing. |
+| `release.yml` | Publishes `pylair` or `pylair-ollama` to PyPI by manual dispatch with OIDC trusted publishing. |
+| `publish-npm.yml` | Publishes the npm trio by manual dispatch under the `next` dist-tag with OIDC trusted publishing. |
+| `sbom.yml` | Generates CycloneDX SBOMs and attaches them to an existing GitHub release by manual dispatch. |
 
 ## Toolchain (all pinned in-repo)
 

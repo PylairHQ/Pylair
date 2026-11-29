@@ -66,6 +66,10 @@ jobs:
       # docs/README.md is the documentation index: every decision record
       # and every docs/*.md guide must be covered/linked from it.
       - run: node scripts/check-docs-index.mjs
+      # Orientation docs carry release pins and the workflow inventory, so
+      # their checker and its fixture tests must run even on docs-only PRs.
+      - run: node --test scripts/check-orientation-docs.test.mjs
+      - run: node scripts/check-orientation-docs.mjs
       # The learning-guide snippet drift check is dependency-free, so it runs
       # here even when the heavy suites skip a docs-only edit.
       - run: node scripts/check-learn-snippets.mjs

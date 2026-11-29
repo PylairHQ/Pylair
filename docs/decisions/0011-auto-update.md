@@ -1,7 +1,7 @@
 # 0011: Auto-update for Pylair apps (bundle updates + readiness-gated rollback)
 
-Status: accepted (spike: `spikes/u0-updater` on the `u0-updater` branch;
-CI evidence in §Evidence index). Implementation lands after 0.1.0.
+Status: accepted, implemented (spike: `spikes/u0-updater` on the
+`u0-updater` branch; CI evidence in §Evidence index).
 
 ## Question
 

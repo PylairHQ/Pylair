@@ -1,5 +1,7 @@
 # 0003: Wrap mode — go/no-go after the W0 spike
 
+Status: accepted
+
 Decided 2026-11-11. Spike: `spikes/w0-wrap` (launcher + matrix in its
 README; manual checklist in CHECKLIST.md).
 

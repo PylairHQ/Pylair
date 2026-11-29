@@ -1,6 +1,6 @@
 # 0014: External binaries (sidecars)
 
-Status: proposed
+Status: accepted, implemented
 
 ## Question
 

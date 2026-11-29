@@ -1,6 +1,6 @@
 # 0010: Binary blobs by URL (`pylair.Blob` + a `pylair-blob` URI scheme)
 
-Status: accepted (spike: `spikes/b0-blobs` on the `blob-spike` branch;
+Status: accepted, implemented (spike: `spikes/b0-blobs` on the `blob-spike` branch;
 CI evidence in §Evidence index)
 
 ## Question

@@ -1,6 +1,6 @@
 # 0013: Multi-file model snapshots (`models.fetch_snapshot`)
 
-Status: proposed
+Status: accepted, implemented
 (extends [0009](0009-model-manager.md), which is accepted and
 implemented; readiness reporting is [0007](0007-app-readiness.md);
 spike evidence gathered against the live Hugging Face API, quoted in
