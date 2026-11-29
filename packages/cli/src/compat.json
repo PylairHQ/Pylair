@@ -1,6 +1,15 @@
 {
-  "current": "0.1.0-rc.37",
+  "current": "0.1.0-rc.38",
   "releases": [
+    {
+      "npm": "0.1.0-rc.38",
+      "crate": "0.1.0-rc.29",
+      "pylair": "0.1.0rc22",
+      "date": "2026-11-28",
+      "notes": [
+        "requires Tauri 2.13 and `@tauri-apps/* ~2.13`; upgrade both together, see docs/upgrading.md"
+      ]
+    },
     {
       "npm": "0.1.0-rc.37",
       "crate": "0.1.0-rc.28",
