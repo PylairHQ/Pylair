@@ -173,9 +173,13 @@ pub async fn python_update_download<R: Runtime>(
 ) -> Result<(), ErrorObj> {
     let gate = gate(&app)?;
     let update = take_offer(&gate)?;
+    gate.diag_update(
+        "download_start",
+        json!({"from": gate.version, "to": update.version}),
+    );
     let mut started = false;
     let ev = on_event;
-    let bytes = update
+    let downloaded = update
         .download(
             |chunk, total| {
                 if !started {
@@ -194,8 +198,23 @@ pub async fn python_update_download<R: Runtime>(
                 let _ = ev.send(json!({"event": "Finished", "data": {}}));
             },
         )
-        .await
-        .map_err(|e| err(codes::DOWNLOAD, e.to_string()))?;
+        .await;
+    let bytes = match downloaded {
+        Ok(bytes) => {
+            gate.diag_update(
+                "download_finish",
+                json!({"from": gate.version, "to": update.version, "bytes": bytes.len()}),
+            );
+            bytes
+        }
+        Err(e) => {
+            gate.diag_update(
+                "download_failure",
+                json!({"from": gate.version, "to": update.version, "detail": e.to_string()}),
+            );
+            return Err(err(codes::DOWNLOAD, e.to_string()));
+        }
+    };
     *gate.downloaded.lock().unwrap() = Some(bytes);
     *gate.offer.lock().unwrap() = Some(update);
     Ok(())
@@ -363,13 +382,25 @@ pub async fn python_update_install<R: Runtime>(app: AppHandle<R>) -> Result<(), 
     };
     write_pending(&gate.dir, &pending)
         .map_err(|e| err(codes::INSTALL, format!("write pending.json: {e}")))?;
+    gate.diag_update(
+        "pending_window_armed",
+        json!({"from": pending.from, "to": pending.to}),
+    );
     // A new pending window supersedes any prior confirmation.
     let _ = std::fs::remove_file(gate.dir.join(UPDATE_OK_FILE));
     // The watchdog must be armed BEFORE install: on Windows install
     // never returns, so it is the only component that can observe the
     // new version's first boot (§2).
     spawn_watchdog(&gate, &pending)?;
+    gate.diag_update(
+        "watchdog_start",
+        json!({"from": pending.from, "to": pending.to}),
+    );
     gate.set_installing(true);
+    gate.diag_update(
+        "install_start",
+        json!({"from": pending.from, "to": pending.to}),
+    );
     update
         .install(&bytes)
         .map_err(|e| err(codes::INSTALL, e.to_string()))?;

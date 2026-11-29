@@ -535,6 +535,12 @@ impl Session<'_> {
     ) -> ExitCause {
         if let Ok(Ok(s)) = &status {
             self.sup.note_runtime_status("exited", s.code(), None);
+            self.sup.last_exit_code = s.code();
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                self.sup.last_exit_signal = s.signal().map(|n| n.to_string());
+            }
         }
         let detail = match status {
             Ok(Ok(s)) => format!("exited {s}"),

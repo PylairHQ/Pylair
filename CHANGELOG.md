@@ -8,6 +8,15 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Release diagnostics (decision 0015, PR 1)
+
+- The plugin crate now writes release and dev diagnostics JSONL under the
+  app data directory: bounded batched `events.jsonl` shards with lock-guarded
+  rotation, two-tier lifecycle/stderr intake, stderr redaction modes,
+  watchdog-log import, lifecycle/restart/health/readiness/update records,
+  and torn-line-tolerant readers. Runtime attribution, protocol frames,
+  client access and bundle export remain the later decision-0015 PRs.
+
 ## npm-v0.1.0-rc.38 (2026-11-28)
 
 ### Breaking

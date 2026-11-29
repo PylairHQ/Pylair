@@ -10,7 +10,7 @@ use super::{
     NO_COMPONENTS_GRACE_MS,
 };
 use crate::supervisor::{RuntimeEvent, State};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -67,6 +67,9 @@ pub struct UpdateGate {
     /// silent app stops refreshing the file (which is itself the
     /// rollback trigger).
     last_report_seen: Mutex<Option<std::time::Instant>>,
+    /// Diagnostics are attached after construction because boot-marker
+    /// bookkeeping is part of construction and is not itself an event.
+    diagnostics: Mutex<Option<crate::diagnostics::Diagnostics>>,
 }
 
 impl UpdateGate {
@@ -131,6 +134,7 @@ impl UpdateGate {
             session_id: new_session_id(),
             grace_ms: NO_COMPONENTS_GRACE_MS,
             last_report_seen: Mutex::new(None),
+            diagnostics: Mutex::new(None),
         };
         let gate = Arc::new(gate);
         // Watchdog heartbeat (§2): while a pending window is open the
@@ -182,9 +186,45 @@ impl UpdateGate {
             session_id: opts.session_id.unwrap_or_else(new_session_id),
             grace_ms: opts.grace_ms,
             last_report_seen: Mutex::new(None),
+            diagnostics: Mutex::new(None),
         };
         gate.note_boot();
         Arc::new(gate)
+    }
+
+    pub fn set_diagnostics(&self, diagnostics: crate::diagnostics::Diagnostics) {
+        *self.diagnostics.lock().unwrap() = Some(diagnostics);
+    }
+
+    pub(crate) fn diag_update(&self, event: &str, fields: serde_json::Value) {
+        if let Some(d) = self.diagnostics.lock().unwrap().as_ref() {
+            let mut obj = serde_json::Map::new();
+            obj.insert("event".into(), serde_json::json!(event));
+            if let serde_json::Value::Object(extra) = fields {
+                obj.extend(extra);
+            }
+            d.host("update", None, serde_json::Value::Object(obj));
+        }
+    }
+
+    /// Record update state left by a previous watchdog-driven boot. Marker
+    /// files are persistent state, so this is an observation of that state
+    /// at startup; the detailed watchdog decision lines are imported into
+    /// upwatch.jsonl separately.
+    pub(crate) fn record_startup_update_state(&self) {
+        let state = health_update(&self.dir, false);
+        match state.get("state").and_then(Value::as_str) {
+            Some("ready") => self.diag_update("update_confirmation", json!({})),
+            Some("rolled-back") => self.diag_update(
+                "rollback_completion",
+                json!({"detail": state.get("lastRollback").cloned().unwrap_or(Value::Null)}),
+            ),
+            Some("rollback-pending-approval") => self.diag_update(
+                "rollback_pending_approval",
+                json!({"detail": state.get("lastRollback").cloned().unwrap_or(Value::Null)}),
+            ),
+            _ => {}
+        }
     }
 
     /// A launch of the pending version writes one `boots/` file — the
@@ -273,8 +313,16 @@ impl UpdateGate {
         if phase == "failed" {
             if let Some(p) = read_pending(&self.dir) {
                 if p.to == self.version {
-                    if let Err(e) = write_failed_marker(&self.dir, &p, name) {
-                        eprintln!("[pylair] update: failed marker write failed: {e}");
+                    match write_failed_marker(&self.dir, &p, name) {
+                        Ok(_) => self.diag_update(
+                            "failed_marker",
+                            serde_json::json!({
+                                "from": p.from,
+                                "to": p.to,
+                                "component": name,
+                            }),
+                        ),
+                        Err(e) => eprintln!("[pylair] update: failed marker write failed: {e}"),
                     }
                 }
             }
@@ -350,8 +398,12 @@ impl UpdateGate {
         if p.to != self.version {
             return;
         }
-        if let Err(e) = write_ready_marker(&self.dir, &p) {
-            eprintln!("[pylair] update: ready marker write failed: {e}");
+        match write_ready_marker(&self.dir, &p) {
+            Ok(_) => self.diag_update(
+                "ready_marker",
+                serde_json::json!({"from": p.from, "to": p.to}),
+            ),
+            Err(e) => eprintln!("[pylair] update: ready marker write failed: {e}"),
         }
     }
 

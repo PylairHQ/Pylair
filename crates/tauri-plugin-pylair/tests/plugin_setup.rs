@@ -13,7 +13,7 @@
 
 use tauri::test::{mock_context, noop_assets, MockRuntime};
 use tauri::Manager;
-use tauri_plugin_pylair::{Builder, PyRuntime, SpawnSpec};
+use tauri_plugin_pylair::{diagnostics::Diagnostics, Builder, PyRuntime, SpawnSpec};
 
 fn sleeper() -> SpawnSpec {
     let py = if cfg!(windows) { "python" } else { "python3" };
@@ -40,4 +40,28 @@ fn lazy_spec_setup_does_not_panic() {
         .build(mock_context(noop_assets()))
         .expect("app builds with the lazy plugin");
     assert!(app.try_state::<PyRuntime>().is_some());
+}
+
+#[test]
+fn diagnostics_are_active_and_write_under_app_data_dir() {
+    let app = tauri::test::mock_builder()
+        .plugin(Builder::<MockRuntime>::new(sleeper()).build())
+        .build(mock_context(noop_assets()))
+        .expect("app builds with diagnostics");
+    let state = app
+        .try_state::<Option<Diagnostics>>()
+        .expect("diagnostics state is managed");
+    let d = state.as_ref().expect("diagnostics default to enabled");
+    tauri::async_runtime::block_on(d.flush());
+    let events = app
+        .path()
+        .app_data_dir()
+        .expect("mock app data dir")
+        .join("diagnostics")
+        .join("events.jsonl");
+    assert!(
+        events.exists(),
+        "diagnostics did not write {}",
+        events.display()
+    );
 }

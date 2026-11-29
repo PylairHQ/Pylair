@@ -3678,6 +3678,7 @@ dependencies = [
  "libc",
  "minisign",
  "minisign-verify",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

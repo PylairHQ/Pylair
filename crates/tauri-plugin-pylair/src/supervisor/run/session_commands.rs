@@ -446,6 +446,13 @@ impl Session<'_> {
         &mut self,
         ack: oneshot::Sender<ShutdownOutcome>,
     ) -> ControlFlow<ExitCause> {
+        if let Some(d) = &self.sup.config.diagnostics {
+            d.host(
+                "lifecycle",
+                Some(self.sup.generation),
+                serde_json::json!({"event":"shutdown_start"}),
+            );
+        }
         self.sup.shutdown_acks.push(ack);
         let id = self.sup.next_id.fetch_add(1, Ordering::Relaxed);
         // The runtime's drain budget must finish inside
