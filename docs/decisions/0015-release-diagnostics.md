@@ -37,7 +37,9 @@ one JSON object with at least:
 
 `seq` is per writer process, `generation` is present whenever the event
 belongs to a Python runtime generation, and `source` is `host`,
-`runtime`, `upwatch`, or `app`.
+`runtime`, `upwatch`, or `app`. `at` is the host write timestamp, even
+for records relayed from the runtime; it is observation time, not a
+causal timestamp.
 
 Recorded by the host:
 
@@ -221,8 +223,9 @@ a completed line only when every write composing it carried the same
 call context; mixed-context lines are unattributed. `flush()` or runtime
 shutdown emits any partial line as its own record because both are
 visibility boundaries. A partial line spanning the switch is split
-there rather than merged or replayed. There is no deduplication rule
-because each byte takes exactly one path.
+there rather than merged or replayed. Apart from the narrow fatal-error
+mirror rule below, there is no deduplication rule because each byte
+takes exactly one path.
 
 If the host never advertises the capability, the wrapper remains in
 pass-through mode and the runtime never sends `diag.stderr`. This is the
@@ -265,6 +268,53 @@ undelivered line, counts evictions, and emits `[dropped N stderr
 lines]` before the next surviving line, matching the fd-drain marker. A
 full diagnostic queue never fails a call and never triggers the
 outbound host-not-draining tripwire.
+
+### Dying-process stderr
+
+The runtime keeps the original stderr fd before installing the wrapper.
+Fatal-output paths write to that fd directly, bypassing the diagnostic
+queue and the frame channel:
+
+- `sys.excepthook`, `threading.excepthook`, and `sys.unraisablehook`;
+- the runtime's own fatal-error handler; and
+- `faulthandler` output, including native-fault dumps.
+
+The fd drain records their lines as ordinary unattributed fd lines.
+Before a direct fatal write, the runtime performs one bounded diagnostic
+flush: it moves queued diagnostic frames into the frame writer and waits
+for the writer to write them to the frame fd. The wait is at most 250 ms,
+never waits for a host acknowledgement, and does not delay the hook after
+a timeout, a full writer, or a dead frame channel. Orderly shutdown uses
+the same bounded flush in the runtime shutdown path and in the runtime's
+`atexit` hook before the frame channel closes, so ordinary lines emitted
+before shutdown are not stranded behind a final traceback or process
+exit.
+
+When a user exception escapes the function body and the runtime catches
+it at the call boundary, the runtime emits the formatted traceback as
+diagnostic lines attributed to that call before sending `INTERNAL`. More
+generally, when the runtime knows which call raised fatal output, it may
+send the same lines as attributed `diag.stderr` frames in addition to
+the mandatory direct fd write. Only this fatal-mirror case is
+deduplicated: same generation, exact post-cap line text, and frame/fd
+copies observed within 250 ms. When both representations exist, the
+runtime flushes the attributed frames before the direct write, so the
+surviving copy is attributed in normal ordering. The host suppresses the
+second copy without delaying either path. Any other direct fatal output
+remains fd-only. A missed deduplication leaves a duplicate; similar but not
+identical lines are never dropped.
+
+A hard kill or a native crash can still lose lines already queued in the
+runtime or waiting in its frame writer, because no Python flush runs.
+That residual is accepted. The fd path covers C-level output that reached
+the fd before the process died, including output from C extensions,
+subprocesses, and `faulthandler` when it still runs.
+
+Fatal fd lines and frame-carried Python lines can interleave slightly out
+of emission order because they travel on different pipes. Ordering in the
+log is the host write timestamp plus per-writer `seq`; `seq` is total
+only within one writer process. Neither establishes causation across the
+two paths.
 
 An attributed diagnostic record has the form:
 
@@ -503,15 +553,17 @@ Explicitly out of scope:
    `host.capabilities` and the additive `diag.stderr` notification in the
    same commit. The Python runtime adds the call-id context variable,
    copy-context executor behavior, single stdout/stderr writer wrapping,
-   the lossy low-priority diagnostic queue, and `pylair.diagnostic`.
-   Host decoding records certain attribution and re-emits the plain line
-   into the existing stderr fan-out. Tests cover async calls, sync
-   executor calls, threads without copied context, raw fd writes,
-   cancellation and stream calls, drop-oldest markers, and the
+   the lossy low-priority diagnostic queue, the fatal direct-fd and
+   bounded-flush paths, and `pylair.diagnostic`. Host decoding records
+   certain attribution and re-emits the plain line into the existing
+   stderr fan-out. Tests cover async calls, sync executor calls, threads
+   without copied context, raw fd writes, cancellation and stream calls,
+   drop-oldest markers, bounded dying-process flushes, and the
    negotiation matrix: advertised hosts receive each Python-level line
    exactly once as a frame, while a new runtime paired with a host that
    never advertises the capability keeps today's fd behavior and sends
-   no `diag.stderr` frames.
+   no `diag.stderr` frames. An unhandled exception during a call after
+   negotiation must produce the traceback in the log.
 3. **Support bundle PR:** the host collection command, client
    `pylair.diagnostics.bundle()` with default-path and `saveAs` behavior,
    hidden `--pylair-diagnostics` entry in the template, offline health
