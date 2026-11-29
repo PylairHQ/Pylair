@@ -30,7 +30,7 @@ fn data_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        return home_dir().map(|h| h.join("Library/Application Support"));
+        home_dir().map(|h| h.join("Library/Application Support"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -40,7 +40,7 @@ fn data_dir() -> Option<PathBuf> {
                 return Some(path);
             }
         }
-        return home_dir().map(|h| h.join(".local/share"));
+        home_dir().map(|h| h.join(".local/share"))
     }
     #[cfg(not(any(unix, windows)))]
     None
