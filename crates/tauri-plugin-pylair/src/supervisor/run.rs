@@ -309,6 +309,8 @@ pub fn spawn(
         ready_since: None,
         shutdown_acks: Vec::new(),
         shutdown_outcome: None,
+        last_exit_code: None,
+        last_exit_signal: None,
         blobs: blobs.clone(),
         #[cfg(target_os = "linux")]
         pdeath_anchor: None,
@@ -374,6 +376,9 @@ struct Supervisor {
     shutdown_acks: Vec<oneshot::Sender<ShutdownOutcome>>,
     /// What the most recent shutdown actually achieved (RC.6C).
     shutdown_outcome: Option<ShutdownOutcome>,
+    /// Structured status of the process exit currently being accounted.
+    last_exit_code: Option<i32>,
+    last_exit_signal: Option<String>,
     /// Live blob handles (decision 0010): `blob.register` resolves the
     /// owner through `Session.tasks`, `Session::drop` wipes the
     /// generation's entries and dir.
@@ -451,6 +456,12 @@ enum ExitCause {
 }
 
 impl Supervisor {
+    fn diag_host(&self, kind: &str, generation: u64, fields: Value) {
+        if let Some(d) = &self.config.diagnostics {
+            d.host(kind, Some(generation), fields);
+        }
+    }
+
     fn set_state(&self, to: State, detail: impl Into<String>) {
         let from = *self.state_tx.borrow();
         if from != to {
@@ -524,6 +535,8 @@ impl Supervisor {
             .or_else(|| std::env::var_os("PYLAIR_RESTART_TRIGGER").map(PathBuf::from));
         loop {
             self.ready_since = None;
+            self.last_exit_code = None;
+            self.last_exit_signal = None;
             self.health.lock().unwrap().note_ready(None);
             self.set_state(
                 State::Starting,
@@ -586,6 +599,11 @@ impl Supervisor {
             .await;
             let cause = match spawned {
                 Ok(io) => {
+                    self.diag_host(
+                        "lifecycle",
+                        self.generation,
+                        serde_json::json!({"event":"spawn","pid":io.pid}),
+                    );
                     // Inspector lifecycle (docs/inspector.md): the spawn
                     // opens the generation's timeline — exit/restart
                     // entries below close it. Inert in release.
@@ -614,10 +632,20 @@ impl Supervisor {
                 // restart accounting (crashed | fatal | dev_restart), and
                 // an operator stop is terminal, not an exit cause.
                 ExitCause::CleanShutdown => {
+                    self.diag_host(
+                        "lifecycle",
+                        self.generation,
+                        serde_json::json!({"event":"shutdown_end"}),
+                    );
                     self.set_state(State::Stopped, "shutdown");
                     return;
                 }
                 ExitCause::DevRestart(manual) => {
+                    self.diag_host(
+                        "exit",
+                        self.generation,
+                        serde_json::json!({"exit_kind":"dev_restart","detail":"source changed"}),
+                    );
                     self.health
                         .lock()
                         .unwrap()
@@ -633,11 +661,21 @@ impl Supervisor {
                             .lock()
                             .unwrap()
                             .note_restart_accounting(0, backoff);
+                        self.diag_host(
+                            "restart",
+                            self.generation,
+                            serde_json::json!({"event":"breaker_reset","crash_count":0}),
+                        );
                     }
                     self.generation += 1;
                     self.health.lock().unwrap().note_generation(self.generation);
                 }
                 ExitCause::Fatal(reason) => {
+                    self.diag_host(
+                        "exit",
+                        self.generation,
+                        serde_json::json!({"exit_kind":"fatal","detail":reason}),
+                    );
                     self.note_runtime_status("failed", None, Some(&reason));
                     self.health
                         .lock()
@@ -663,6 +701,19 @@ impl Supervisor {
                     self.health.lock().unwrap().note_generation(self.generation);
                 }
                 ExitCause::Crashed(reason) => {
+                    let mut exit_fields = serde_json::Map::new();
+                    exit_fields.insert("exit_kind".into(), serde_json::json!("crashed"));
+                    exit_fields.insert("detail".into(), serde_json::json!(reason));
+                    if let Some(code) = self.last_exit_code {
+                        exit_fields.insert("exit_code".into(), serde_json::json!(code));
+                    }
+                    if let Some(signal) = &self.last_exit_signal {
+                        exit_fields.insert("signal".into(), serde_json::json!(signal));
+                    }
+                    if !reason.starts_with("exited ") {
+                        exit_fields.insert("kill_reason".into(), serde_json::json!(reason));
+                    }
+                    self.diag_host("exit", self.generation, Value::Object(exit_fields));
                     self.health
                         .lock()
                         .unwrap()
@@ -698,6 +749,16 @@ impl Supervisor {
                         .lock()
                         .unwrap()
                         .note_restart_accounting(crashes.len(), backoff);
+                    self.diag_host(
+                        "restart",
+                        self.generation,
+                        serde_json::json!({
+                            "event":"crash_accounting",
+                            "crash_count":crashes.len(),
+                            "next_backoff_ms":backoff.as_millis() as u64,
+                            "detail":reason,
+                        }),
+                    );
                     if crashes.len() >= self.config.breaker_crashes {
                         self.inspect
                             .note_event(crate::inspect::TimelineEvent::Breaker {
@@ -709,6 +770,15 @@ impl Supervisor {
                                 ),
                             });
                         self.note_runtime_status("breaker_open", None, None);
+                        self.diag_host(
+                            "restart",
+                            self.generation,
+                            serde_json::json!({
+                                "event":"breaker_open",
+                                "crash_count":crashes.len(),
+                                "window_ms":self.config.breaker_window.as_millis() as u64,
+                            }),
+                        );
                         self.set_state(
                             State::Failed,
                             format!(

@@ -406,6 +406,9 @@ pub struct SupervisorConfig {
     /// Concurrency/queue/buffer ceilings (RC.8A). Validated and logged at
     /// supervisor start.
     pub limits: Limits,
+    /// Release diagnostics producer. `None` in tests and embedders that do
+    /// not opt the supervisor into host diagnostics.
+    pub diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 
 impl Default for SupervisorConfig {
@@ -438,6 +441,7 @@ impl Default for SupervisorConfig {
             blob_root: None,
             blob_limits: None,
             limits: Limits::default(),
+            diagnostics: None,
         }
     }
 }

@@ -59,6 +59,7 @@ pub struct Builder<R: Runtime = tauri::Wry> {
 #[serde(default, rename_all = "camelCase")]
 pub struct PluginConfig {
     pub update: UpdateKnobsConf,
+    pub diagnostics: crate::diagnostics::DiagnosticsConfig,
 }
 
 /// `plugins.pylair.update` — the watchdog knobs the gate copies into
@@ -231,13 +232,39 @@ impl<R: Runtime> Builder<R> {
             );
         }
         plugin
-            .setup(move |app, _api| {
+            .setup(move |app, api| {
                 let wrap_rt = if self.wrap {
                     Some(wrap::WrapRuntime::load(app)?)
                 } else {
                     None
                 };
                 let mut config = self.config.clone();
+                let diag_conf = api
+                    .config()
+                    .as_ref()
+                    .map(|c| c.diagnostics.clone())
+                    .unwrap_or_default();
+                let (diag_conf, diag_warnings) = diag_conf.clamped();
+                let diag_data = if cfg!(debug_assertions) {
+                    std::env::var_os("PYLAIR_APP_DATA_DIR")
+                        .map(std::path::PathBuf::from)
+                        .or_else(|| app.path().app_data_dir().ok())
+                } else {
+                    app.path().app_data_dir().ok()
+                };
+                let diag_pair = diag_data.map(|data| crate::diagnostics::start(data, diag_conf));
+                let diagnostics = diag_pair.as_ref().map(|(d, _)| d.clone());
+                if let Some((d, _)) = &diag_pair {
+                    for warning in diag_warnings {
+                        d.host("config", None, serde_json::json!({"warning": warning}));
+                    }
+                } else {
+                    eprintln!("pylair: app_data_dir unavailable; diagnostics disabled");
+                }
+                if let Some((_, writer)) = diag_pair {
+                    tauri::async_runtime::spawn(writer.run());
+                }
+                config.diagnostics = diagnostics.clone();
                 // Blob root (decision 0010): `<cache>/pylair-blobs/gen-N`
                 // per generation, exported as PYLAIR_BLOB_DIR. Same
                 // resolve/mkdir rule as PYLAIR_APP_DATA_DIR — a failure
@@ -268,10 +295,15 @@ impl<R: Runtime> Builder<R> {
                 reg.lock().unwrap().set_fairness(handle.fairness());
                 app.manage(PyRuntime(handle));
                 app.manage(reg);
+                app.manage(diagnostics.clone());
                 // Update gate (decision 0011): only exists for apps
                 // carrying plugins.updater — writes the file contract
                 // the watchdog reads (boot marker happens inside).
                 if let Some(gate) = crate::update::UpdateGate::new(app) {
+                    if let Some(d) = &diagnostics {
+                        gate.set_diagnostics(d.clone());
+                        gate.record_startup_update_state();
+                    }
                     app.manage(gate);
                 }
                 let wrap_ui = match &wrap_rt {
@@ -289,6 +321,7 @@ impl<R: Runtime> Builder<R> {
                 let update_gate = app
                     .try_state::<std::sync::Arc<crate::update::UpdateGate>>()
                     .map(|s| (*s).clone());
+                let diag_events = diagnostics.clone();
                 tauri::async_runtime::spawn(async move {
                     while let Some(ev) = ev_rx.recv().await {
                         // Wrap mode: record the event and drive the window
@@ -301,6 +334,42 @@ impl<R: Runtime> Builder<R> {
                         // before fan-out, on every generation event.
                         if let Some(g) = &update_gate {
                             g.on_event(&ev);
+                        }
+                        if let Some(d) = &diag_events {
+                            let generation = url_source.health(None).generation;
+                            match &ev {
+                                RuntimeEvent::StateChanged { from, to, detail } => {
+                                    d.host(
+                                        "state",
+                                        Some(generation),
+                                        json!({
+                                            "from": format!("{from:?}").to_lowercase(),
+                                            "to": format!("{to:?}").to_lowercase(),
+                                            "detail": detail,
+                                        }),
+                                    );
+                                }
+                                RuntimeEvent::Stderr(line) => {
+                                    d.stderr(Some(generation), line);
+                                }
+                                RuntimeEvent::HealthChanged(x) => {
+                                    d.record(
+                                        "host",
+                                        "health",
+                                        x.get("generation").and_then(serde_json::Value::as_u64),
+                                        x.clone(),
+                                    );
+                                }
+                                RuntimeEvent::AppChanged(x) => {
+                                    d.record(
+                                        "host",
+                                        "app",
+                                        x.get("generation").and_then(serde_json::Value::as_u64),
+                                        x.clone(),
+                                    );
+                                }
+                                RuntimeEvent::Exposes(_) => {}
+                            }
                         }
                         let payload = match ev {
                             // A web runtime's url is read at emit time, so a lagging
@@ -440,6 +509,13 @@ impl<R: Runtime> Builder<R> {
                                 handle.shutdown(),
                             )
                             .await;
+                            if let Some(diag) =
+                                app.try_state::<Option<crate::diagnostics::Diagnostics>>()
+                            {
+                                if let Some(d) = diag.as_ref() {
+                                    d.shutdown().await;
+                                }
+                            }
                         });
                     }
                 }
