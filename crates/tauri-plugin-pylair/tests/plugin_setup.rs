@@ -52,6 +52,7 @@ fn diagnostics_are_active_and_write_under_app_data_dir() {
         .try_state::<Option<Diagnostics>>()
         .expect("diagnostics state is managed");
     let d = state.as_ref().expect("diagnostics default to enabled");
+    d.host("setup", None, serde_json::json!({"event": "probe"}));
     tauri::async_runtime::block_on(d.flush());
     let events = app
         .path()
