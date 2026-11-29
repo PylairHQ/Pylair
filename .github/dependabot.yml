@@ -6,23 +6,31 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 3
     groups:
       actions:
         patterns:
           - "*"
 
-  # A Tauri minor bump will fail the Tauri alignment test until the crate
-  # and npm halves move together in a release-pins PR. That failure is
-  # intended; do not fix it by moving only one half.
-  # Root workspace entries only. packages/create-pylair/templates,
-  # examples/learn and examples/reference-app are outside these workspaces
-  # and intentionally get no Dependabot entries; their pins move through
-  # release trains, not bots.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      # Major versions are deliberate upgrades: each gets its own manual PR
+      # with the code changes the new API needs. Bots carry minor/patch only.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Tauri moves only in release-pins PRs, where the crate/npm halves and
+      # template locks move together. The "Tauri npm ranges stay on the locked
+      # crate minor" alignment test in packages/create-pylair/test/index.test.js
+      # enforces that pairing.
+      - dependency-name: "tauri"
+      - dependency-name: "tauri-*"
+      - dependency-name: "tauri-build"
+      - dependency-name: "wry"
+      - dependency-name: "tao"
     groups:
       minor-patch:
         applies-to: version-updates
@@ -32,11 +40,28 @@ updates:
           - "minor"
           - "patch"
 
+  # Dependabot's root workspace discovery still reaches release-pinned
+  # example manifests (including examples/reference-app despite its pnpm
+  # workspace exclusion), so the ignore policy here is load-bearing.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      # Major versions are deliberate upgrades: each gets its own manual PR
+      # with the code changes the new API needs. Bots carry minor/patch only.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # Tauri moves only in release-pins PRs, where the crate/npm halves and
+      # template locks move together. The "Tauri npm ranges stay on the locked
+      # crate minor" alignment test in packages/create-pylair/test/index.test.js
+      # enforces that pairing.
+      - dependency-name: "@tauri-apps/*"
+      # Node types track the runtime pinned in .nvmrc (Node 22), not the
+      # newest Node major.
+      - dependency-name: "@types/node"
+        versions: [">=23.0.0"]
     groups:
       minor-patch:
         applies-to: version-updates
