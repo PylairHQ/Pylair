@@ -397,14 +397,35 @@ async function selfTestOwner(spec: SelfTestSpec): Promise<void> {
 
   // Support-bundle export (decision 0015): the installed app must prove
   // the explicitly permissioned host command writes a local bundle. The
-  // CI leg validates the JSON shape again after the process exits.
+  // CI leg validates the JSON shape again after the process exits. Two
+  // absences reject the invoke before the plugin ever runs, both as the
+  // plain-string Tauri rejections the health probe above describes: a
+  // crate that predates python_diagnostics_bundle, and a capability that
+  // never grants it (the shipped templates lose the grant whenever their
+  // wiring outruns the published crate - the pins window). Either is a
+  // clean skip, enforced as a failure by the CI leg's own capability
+  // gate. A {code:number} rejection is the plugin's ErrorObj answer -
+  // always a real failure.
+  let bundleArmed = true;
   await run("support-bundle", async () => {
-    const path = await diagnostics.bundle();
+    const path = await within(
+      diagnostics.bundle().catch((e: unknown) => {
+        const o = e as { code?: unknown } | null;
+        if (o && typeof o === "object" && typeof o.code === "number") throw e;
+        bundleArmed = false;
+        return null;
+      }),
+      15_000,
+      "support-bundle",
+    );
+    if (path === null) return;
     if (typeof path !== "string" || path.length === 0)
       throw new Error(`bundle() returned ${JSON.stringify(path)}, expected a path`);
     if (!path.includes("pylair-support-") || !path.endsWith(".json"))
       throw new Error(`bundle path has unexpected shape: ${path}`);
   });
+  if (!bundleArmed && checks["support-bundle"] === "ok")
+    checks["support-bundle"] = "skipped: host command or capability predates diagnostics wiring";
   // App readiness (docs/decisions/0007): needs BOTH sides — the CI
   // fixture (pylair >= 0.1.0rc12 carries on_startup/loading/ready and
   // @expose(requires=)) and the host (crate >= 0.1.0-rc.20 carries

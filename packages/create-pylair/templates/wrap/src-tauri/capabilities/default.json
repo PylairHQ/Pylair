@@ -6,8 +6,6 @@
   "permissions": [
     "core:default",
     "pylair:default",
-    "pylair:allow-python-diagnostics-bundle",
-    "pylair:allow-python-diagnostics-reveal",
     "pylair:allow-python-retry",
     "core:event:deny-emit",
     "core:event:deny-emit-to"

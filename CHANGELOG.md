@@ -6,37 +6,16 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
-## Unreleased
+## npm-v0.1.0-rc.39 (unreleased)
 
-### Release diagnostics (decision 0015, PR 4)
+### Release diagnostics (decision 0015)
 
-- `pylair diagnostics show` reads schema-v1 support bundles or diagnostics
-  directories locally, merges rotated and watchdog shards into a filtered
-  timeline, marks stderr attribution honestly, skips torn lines with a count,
-  emits normalized records with `--json`, and refuses unknown future schema
-  versions. `pylair diagnostics path` prints the dev and installed log
-  locations for the project identifier.
-- Support-bundle reveal now reaps the platform file-manager child process,
-  and Windows Explorer selection quotes paths containing spaces or commas.
-
-### Release diagnostics (decision 0015, PR 3)
-
-- Support bundles can now be exported in-app through the explicitly
-  permissioned `pylair.diagnostics` client API. Export combines current,
-  rotated and watchdog shards with app, compatibility, operating-system and
-  live-health metadata; applies a second redaction pass; and writes the JSON
-  atomically without network access.
-- `bundle({ saveAs: true })` uses the native Save As dialog and cancel
-  resolves to `null`. `reveal(path)` opens the OS file manager only for
-  bundle files created by the host in the current session.
-- Both app templates handle `--pylair-diagnostics` before GUI startup,
-  producing an offline bundle with `health: null`, and grant the two
-  diagnostics permissions explicitly to the main window. The support-bundle
-  command remains outside `pylair:default`.
-
-### Release diagnostics (decision 0015, PR 2)
-
-- Python stderr attribution is now negotiated end to end. The host sends
+- The plugin crate writes release and dev diagnostics JSONL under the
+  app data directory: bounded batched `events.jsonl` shards with lock-guarded
+  rotation, two-tier lifecycle/stderr intake, stderr redaction modes,
+  watchdog-log import, lifecycle/restart/health/readiness/update records,
+  and torn-line-tolerant readers.
+- Python stderr attribution is negotiated end to end. The host sends
   `host.capabilities` after handshake acceptance; new runtimes switch the
   stdout/stderr wrapper from exact fd pass-through to lossy attributed
   `diag.stderr` frames only then, so new runtimes paired with old hosts
@@ -46,21 +25,54 @@ what the GitHub releases page publishes.
 - Runtime diagnostic traffic uses a bounded drop-oldest lane that cannot
   delay calls or trip outbound backpressure. Fatal hooks write directly to
   the original stderr fd after a bounded flush, call-boundary tracebacks
-  are recorded as non-fan-out `diag.exception` rows, and the host suppresses only exact
-  fatal-mirror duplicates inside the documented 250 ms window.
+  are recorded as non-fan-out `diag.exception` rows, and the host suppresses
+  only exact fatal-mirror duplicates inside the documented 250 ms window.
 - The host decodes attributed stderr into the existing plain-line stderr
   fan-out, records certainty metadata in diagnostics and the inspector,
   and stores validated `pylair.diagnostic()` app events under the
   `appEvents` config gate.
+- Support bundles can be exported in-app through the explicitly
+  permissioned `pylair.diagnostics` client API. Export combines current,
+  rotated and watchdog shards with app, compatibility, operating-system and
+  live-health metadata; applies a second redaction pass; and writes the JSON
+  atomically without network access. `bundle({ saveAs: true })` uses the
+  native Save As dialog and cancel resolves to `null`; `reveal(path)` opens
+  the OS file manager only for bundle files created by the host in the
+  current session.
+- Both app templates handle `--pylair-diagnostics` before GUI startup,
+  producing an offline bundle with `health: null`, and grant the two
+  diagnostics permissions explicitly to the main window. The support-bundle
+  command remains outside `pylair:default`.
+- `pylair diagnostics show` reads schema-v1 support bundles or diagnostics
+  directories locally, merges rotated and watchdog shards into a filtered
+  timeline, marks stderr attribution honestly, skips torn lines with a count,
+  emits normalized records with `--json`, and refuses unknown future schema
+  versions. `pylair diagnostics path` prints the dev and installed log
+  locations for the project identifier.
+- Support-bundle reveal reaps the platform file-manager child process,
+  and Windows Explorer selection quotes paths containing spaces or commas.
 
-### Release diagnostics (decision 0015, PR 1)
+### Fixes
 
-- The plugin crate now writes release and dev diagnostics JSONL under the
-  app data directory: bounded batched `events.jsonl` shards with lock-guarded
-  rotation, two-tier lifecycle/stderr intake, stderr redaction modes,
-  watchdog-log import, lifecycle/restart/health/readiness/update records,
-  and torn-line-tolerant readers. Runtime attribution, protocol frames,
-  client access and bundle export remain the later decision-0015 PRs.
+- Main CI red on every push since #218 is fixed: the learning-path
+  sparse-checkout smoke test resolved its clone ref through a `??` chain,
+  but GitHub sets `GITHUB_HEAD_REF` to the empty string on push events, so
+  the clone ran with `--branch ""` and exited 128. Ref resolution now
+  treats empty strings as unset (pull-request branch, then pushed ref,
+  then local branch) and pins the exact commit under test through
+  `GITHUB_SHA`; the three shapes are unit-tested.
+- Registry acceptance pack mode is green again: the app templates no
+  longer carry diagnostics capability lines or the `diagnostics_entry`
+  dispatch ahead of the crate that provides them. Template wiring that
+  depends on an unpublished crate feature now waits for the pins PR
+  (docs/maintainers/HANDOFF.md), and a scaffolder test proves every
+  `pylair:*` permission a template names exists in the pinned published
+  crate, so the next occurrence fails in the PR rather than on main.
+  Acceptance gates its bundle validation on the scaffolded app's own
+  capabilities and logs a "deferred" line when the wiring is absent;
+  the reference legs validate fully on all three operating systems.
+- Dependabot minor-patch group (#237): tar 7.5.22 to 7.5.23,
+  `@types/node` 22.20.5 to 22.20.7.
 
 ## npm-v0.1.0-rc.38 (2026-11-28)
 

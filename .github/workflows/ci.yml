@@ -70,6 +70,10 @@ jobs:
       # their checker and its fixture tests must run even on docs-only PRs.
       - run: node --test scripts/check-orientation-docs.test.mjs
       - run: node scripts/check-orientation-docs.mjs
+      # The sparse-checkout smoke test's ref resolution is unit-tested here
+      # (the empty-GITHUB_HEAD_REF-on-push regression cost every main push
+      # since #218); the end-to-end clone runs inside check-learn-ts.
+      - run: node --test scripts/check-learn-sparse.test.mjs
       # The learning-guide snippet drift check is dependency-free, so it runs
       # here even when the heavy suites skip a docs-only edit.
       - run: node scripts/check-learn-snippets.mjs
@@ -963,13 +967,24 @@ jobs:
           cp "$APPIMAGE" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
           for i in 1 2 3; do docker pull ubuntu:22.04 && break || sleep 15; done
           mkdir -p /tmp/pylair-diaghome
+          # Bundle validation is gated on the app's own capabilities: the
+          # shipped templates lose the diagnostics wiring whenever it outruns
+          # the published crate (the pins window - template code must compile
+          # against the pinned registry version), so a correct scaffold can
+          # carry no grant and probing it would fail the leg. The reference
+          # app always carries the grant and validates fully.
+          if grep -rq "pylair:allow-python-diagnostics-bundle" src-tauri/capabilities 2>/dev/null; then
+            DIAG_BUNDLES=1
+          else
+            DIAG_BUNDLES=0
+          fi
           # The GUI variant runs the REAL app under xvfb and makes the call
           # through app.path().resource_dir() — the code path users hit.
           # Checked for both deb and AppImage layouts (they mount differently). The
           # AppImage is launched via AppRun, its real entry point: it sets the
           # library paths for the bundled WebKit (running the inner binary
           # directly fails to find WebKitNetworkProcess).
-          docker run --rm -e APP_BIN="$APP_BIN" -v /tmp/approot:/r:ro -v /tmp/app.AppImage:/app.AppImage:ro -v /tmp/pylair-diaghome:/root ubuntu:22.04 bash -c '
+          docker run --rm -e APP_BIN="$APP_BIN" -e DIAG_BUNDLES="$DIAG_BUNDLES" -v /tmp/approot:/r:ro -v /tmp/app.AppImage:/app.AppImage:ro -v /tmp/pylair-diaghome:/root ubuntu:22.04 bash -c '
             set -eo pipefail; export DEBIAN_FRONTEND=noninteractive
             sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list
             for i in 1 2 3; do apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq && break || sleep 10; done
@@ -996,7 +1011,11 @@ jobs:
             for f in /tmp/wst-deb.log /tmp/wst-appimage.log; do
               # No single quotes here — this whole block is inside the
               # single-quoted bash -c docker script.
-              if grep -q "stderr-delivery.*skipped" "$f"; then
+              # Anchored like every sibling check: an unanchored
+              # stderr-delivery.*skipped spans the whole compact-JSON line
+              # and false-matches when a LATER probe (support-bundle on a
+              # grant-less scaffold) legitimately skips.
+              if grep -q "\"stderr-delivery\":\"skipped" "$f"; then
                 echo "stderr-delivery skipped on a --local leg — probe must run here" >&2
                 exit 1
               fi
@@ -1033,22 +1052,30 @@ jobs:
             # crash lived there; open+close under xvfb keeps it covered.
             echo "── window-close self-test"
             PYLAIR_SELF_TEST_WINDOW_CLOSE=1 timeout 90 xvfb-run -a /r/usr/bin/$APP_BIN
-            echo "── hidden support-bundle export"
-            /r/usr/bin/$APP_BIN --pylair-diagnostics >/root/hidden-bundle.out 2>/root/hidden-bundle.err
-            cat /root/hidden-bundle.out /root/hidden-bundle.err'
-          hidden_count=0
-          live_count=0
-          while IFS= read -r bundle; do
-            if grep -q '"health": null' "$bundle"; then
-              node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --hidden
-              hidden_count=$((hidden_count + 1))
+            if [ "$DIAG_BUNDLES" = "1" ]; then
+              echo "── hidden support-bundle export"
+              /r/usr/bin/$APP_BIN --pylair-diagnostics >/root/hidden-bundle.out 2>/root/hidden-bundle.err
+              cat /root/hidden-bundle.out /root/hidden-bundle.err
             else
-              node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --live
-              live_count=$((live_count + 1))
-            fi
-          done < <(find /tmp/pylair-diaghome -path '*/diagnostics/pylair-support-*.json' -type f 2>/dev/null | sort)
-          if [ "$hidden_count" -lt 1 ]; then echo "no hidden support bundle validated" >&2; exit 1; fi
-          if [ "$live_count" -lt 1 ]; then echo "no webview-selftest support bundle validated" >&2; exit 1; fi
+              echo "hidden export not probed: this scaffold carries no diagnostics grant"
+            fi'
+          if [ "$DIAG_BUNDLES" = "1" ]; then
+            hidden_count=0
+            live_count=0
+            while IFS= read -r bundle; do
+              if grep -q '"health": null' "$bundle"; then
+                node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --hidden
+                hidden_count=$((hidden_count + 1))
+              else
+                node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --live
+                live_count=$((live_count + 1))
+              fi
+            done < <(find /tmp/pylair-diaghome -path '*/diagnostics/pylair-support-*.json' -type f 2>/dev/null | sort)
+            if [ "$hidden_count" -lt 1 ]; then echo "no hidden support bundle validated" >&2; exit 1; fi
+            if [ "$live_count" -lt 1 ]; then echo "no webview-selftest support bundle validated" >&2; exit 1; fi
+          else
+            echo "bundle validation deferred: template predates diagnostics wiring (restored in the pins PR)"
+          fi
       - name: Self-test installed app (macOS)
         if: runner.os == 'macOS'
         working-directory: ${{ env.APP_DIR }}
@@ -1098,21 +1125,29 @@ jobs:
           fi
           # Hidden offline support-bundle export, then validate both it and
           # the bundle the webview self-test created. Failing shape is fatal.
-          env -i HOME="$HOME" PATH=/usr/bin:/bin "$GITHUB_WORKSPACE/$APP_DIR/$APP/Contents/MacOS/$APP_BIN" --pylair-diagnostics >/tmp/pylair-hidden.out 2>/tmp/pylair-hidden.err
-          cat /tmp/pylair-hidden.out /tmp/pylair-hidden.err
-          hidden_count=0
-          live_count=0
-          while IFS= read -r bundle; do
-            if grep -q '"health": null' "$bundle"; then
-              node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --hidden
-              hidden_count=$((hidden_count + 1))
-            else
-              node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --live
-              live_count=$((live_count + 1))
-            fi
-          done < <(find "$HOME/Library/Application Support" -path '*/diagnostics/pylair-support-*.json' -type f 2>/dev/null | sort)
-          if [ "$hidden_count" -lt 1 ]; then echo "no hidden support bundle validated" >&2; exit 1; fi
-          if [ "$live_count" -lt 1 ]; then echo "no webview-selftest support bundle validated" >&2; exit 1; fi
+          # The whole probe is gated on the app's own capability grant: the
+          # shipped templates lose the diagnostics wiring whenever it outruns
+          # the published crate (see the Linux leg), and a correct scaffold
+          # then carries no grant to probe. Reference legs validate fully.
+          if grep -rq "pylair:allow-python-diagnostics-bundle" "$GITHUB_WORKSPACE/$APP_DIR/src-tauri/capabilities" 2>/dev/null; then
+            env -i HOME="$HOME" PATH=/usr/bin:/bin "$GITHUB_WORKSPACE/$APP_DIR/$APP/Contents/MacOS/$APP_BIN" --pylair-diagnostics >/tmp/pylair-hidden.out 2>/tmp/pylair-hidden.err
+            cat /tmp/pylair-hidden.out /tmp/pylair-hidden.err
+            hidden_count=0
+            live_count=0
+            while IFS= read -r bundle; do
+              if grep -q '"health": null' "$bundle"; then
+                node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --hidden
+                hidden_count=$((hidden_count + 1))
+              else
+                node "$GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" "$bundle" --live
+                live_count=$((live_count + 1))
+              fi
+            done < <(find "$HOME/Library/Application Support" -path '*/diagnostics/pylair-support-*.json' -type f 2>/dev/null | sort)
+            if [ "$hidden_count" -lt 1 ]; then echo "no hidden support bundle validated" >&2; exit 1; fi
+            if [ "$live_count" -lt 1 ]; then echo "no webview-selftest support bundle validated" >&2; exit 1; fi
+          else
+            echo "bundle validation deferred: template predates diagnostics wiring (restored in the pins PR)"
+          fi
           # WindowDestroyed on the main thread — the rc.3 window-close panic.
           env -i HOME="$HOME" PATH=/usr/bin:/bin PYLAIR_SELF_TEST_WINDOW_CLOSE=1 "$GITHUB_WORKSPACE/$APP_DIR/$APP/Contents/MacOS/$APP_BIN"
       - name: Self-test installed app (Windows)
@@ -1186,25 +1221,34 @@ jobs:
           # the bundle the webview self-test created. The GUI exe is started
           # with redirected streams so its printed path reaches the log when
           # stdout exists, but discovery below does not depend on it.
-          $hiddenOut = Join-Path $env:TEMP 'pylair-hidden-out.txt'
-          $hiddenErr = Join-Path $env:TEMP 'pylair-hidden-err.txt'
-          $hp = Start-Process -FilePath $exe.FullName -ArgumentList '--pylair-diagnostics' `
-                -RedirectStandardOutput $hiddenOut -RedirectStandardError $hiddenErr -PassThru
-          if (-not $hp.WaitForExit(120000)) { $hp.Kill(); Write-Error 'hidden diagnostics export timed out'; exit 1 }
-          Get-Content $hiddenOut,$hiddenErr -ErrorAction SilentlyContinue
-          if ($hp.ExitCode -ne 0) { Write-Error "hidden diagnostics export exit $($hp.ExitCode)"; exit 1 }
-          $bundles = Get-ChildItem $env:APPDATA -Recurse -Filter 'pylair-support-*.json' -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -like '*diagnostics*' }
-          $hiddenCount = 0
-          $liveCount = 0
-          foreach ($bundle in $bundles) {
-            $mode = '--live'
-            if (Select-String -Path $bundle.FullName -Pattern '"health": null' -Quiet) { $mode = '--hidden'; $hiddenCount++ } else { $liveCount++ }
-            node "$env:GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" $bundle.FullName $mode
-            if ($LASTEXITCODE -ne 0) { Write-Error "support bundle validation failed: $($bundle.FullName)"; exit 1 }
+          # The whole probe is gated on the app's own capability grant: the
+          # shipped templates lose the diagnostics wiring whenever it outruns
+          # the published crate (see the Linux leg), and a correct scaffold
+          # then carries no grant to probe. Reference legs validate fully.
+          $diagGrant = Select-String -Path 'src-tauri/capabilities/*.json' -Pattern 'pylair:allow-python-diagnostics-bundle' -Quiet -ErrorAction SilentlyContinue
+          if ($diagGrant) {
+            $hiddenOut = Join-Path $env:TEMP 'pylair-hidden-out.txt'
+            $hiddenErr = Join-Path $env:TEMP 'pylair-hidden-err.txt'
+            $hp = Start-Process -FilePath $exe.FullName -ArgumentList '--pylair-diagnostics' `
+                  -RedirectStandardOutput $hiddenOut -RedirectStandardError $hiddenErr -PassThru
+            if (-not $hp.WaitForExit(120000)) { $hp.Kill(); Write-Error 'hidden diagnostics export timed out'; exit 1 }
+            Get-Content $hiddenOut,$hiddenErr -ErrorAction SilentlyContinue
+            if ($hp.ExitCode -ne 0) { Write-Error "hidden diagnostics export exit $($hp.ExitCode)"; exit 1 }
+            $bundles = Get-ChildItem $env:APPDATA -Recurse -Filter 'pylair-support-*.json' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*diagnostics*' }
+            $hiddenCount = 0
+            $liveCount = 0
+            foreach ($bundle in $bundles) {
+              $mode = '--live'
+              if (Select-String -Path $bundle.FullName -Pattern '"health": null' -Quiet) { $mode = '--hidden'; $hiddenCount++ } else { $liveCount++ }
+              node "$env:GITHUB_WORKSPACE/scripts/validate-support-bundle.mjs" $bundle.FullName $mode
+              if ($LASTEXITCODE -ne 0) { Write-Error "support bundle validation failed: $($bundle.FullName)"; exit 1 }
+            }
+            if ($hiddenCount -lt 1) { Write-Error 'no hidden support bundle validated'; exit 1 }
+            if ($liveCount -lt 1) { Write-Error 'no webview-selftest support bundle validated'; exit 1 }
+          } else {
+            Write-Output 'bundle validation deferred: template predates diagnostics wiring (restored in the pins PR)'
           }
-          if ($hiddenCount -lt 1) { Write-Error 'no hidden support bundle validated'; exit 1 }
-          if ($liveCount -lt 1) { Write-Error 'no webview-selftest support bundle validated'; exit 1 }
           # WindowDestroyed on the main thread — the rc.3 window-close panic
           # was found by manual dogfood; cover it in CI on every leg.
           $env:PYLAIR_SELF_TEST_WEBVIEW = $null
