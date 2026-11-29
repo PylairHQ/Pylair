@@ -1,5 +1,10 @@
 # 0000: Repository and toolchain decisions
 
+> 2026-11-29 status note: the license item below is superseded.
+> Commit `7e54c42` dual-licensed the repository under MIT or Apache-2.0
+> before public release; the deferred and private-release wording no
+> longer applies.
+
 ## Context
 
 Kickoff decisions for the monorepo scaffold. Sources: docs/maintainers/PROJECT_BRIEF.md plus

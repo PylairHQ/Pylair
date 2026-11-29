@@ -28,8 +28,7 @@ jobs:
       # Direct cargo-audit — replaced rustsec/audit-check, which needs a
       # token to post check runs; this job stays contents: read. Pinned
       # with --locked (0.23.0 skipped: only days old at pin time).
-      # Warnings (unmaintained/unsound — e.g. glib RUSTSEC-2024-0429,
-      # proc-macro-error RUSTSEC-2024-0370) exit 0 by default; only real
+      # Warnings (unmaintained/unsound) exit 0 by default; only real
       # vulnerabilities fail the job. Tighten with `--deny warnings`.
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked --version 0.22.2

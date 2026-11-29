@@ -1,5 +1,7 @@
 # 0001: Python packaging — M0 findings
 
+Status: accepted
+
 ## Context
 
 M0 (docs/maintainers/PROJECT_BRIEF.md section 7) validates the riskiest assumption: bundle a

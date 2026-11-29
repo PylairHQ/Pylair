@@ -143,7 +143,7 @@ Release candidate. `pylair` and `pylair-ollama` are on PyPI,
 Install RCs with **exact pins**, not `--pre`:
 
 ```sh
-pip install pylair==0.1.0rc19 pylair-ollama==0.1.0rc3
+pip install pylair==0.1.0rc22 pylair-ollama==0.1.0rc3
 ```
 
 `--pre` opts *every* package in the install into prereleases. It can
@@ -151,8 +151,8 @@ pull your dependencies into unstable versions and break for reasons
 unrelated to this project. Exact pins avoid that.
 
 Each package versions independently across registries: the numbers
-won't match (`pylair` at `0.1.0rc19`, npm packages at `0.1.0-rc.33`, the
-crate at `0.1.0-rc.26`). Check each registry for its latest RC.
+won't match (`pylair` at `0.1.0rc22`, npm packages at `0.1.0-rc.38`, the
+crate at `0.1.0-rc.29`). Check each registry for its latest RC.
 
 ## Debugging
 
@@ -234,10 +234,6 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
 - **Health and readiness are observable only.** `health()` is a snapshot
   and `health().app` reports what the app declared; neither can steer the
   runtime, and a pre-readiness host or package reports `app: null`.
-- **`cargo audit` flags `glib 0.18.5` (RUSTSEC-2024-0429).** It reaches
-  Linux builds transitively through Tauri's GTK chain and is disclosed in
-  [docs/security.md](docs/security.md); no fix exists until Tauri moves
-  off gtk-rs 0.18.
 - **Resource limits bound the runtime, with per-window fairness.**
   Concurrent tasks, streams, queued commands and workers are capped and
   split per live window; over-share calls get `LIMIT_EXCEEDED`

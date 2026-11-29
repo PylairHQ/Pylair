@@ -1,8 +1,8 @@
 # 0005: Per-window fairness for runtime limits
 
 Status: accepted, implemented (PRs #111-#114, #115; the spike's
-reservation model was revised after review). §3 amended by 0006's PR 0:
-the live set joins on calls, not any command. The spike's
+reservation model was revised after review); amended by 0006: §3's
+live set joins on calls, not any command. The spike's
 `tests/window_fairness.rs` grew into the implementation's regression
 suite; the installed two-window self-test proves the real-webview path
 (win-b's `b_ping` call joins the live set and gets its share).

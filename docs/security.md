@@ -517,17 +517,11 @@ stands:
   CPython build and Python dependencies they contain.
 - Signing keys and secrets never live in the repo; CI signing uses
   repository secrets (project brief §11).
-- `cargo audit` reports **RUSTSEC-2024-0429** (`glib 0.18.5`, unsound) —
-  a transitive dependency of Tauri's Linux GTK chain
-  (`tauri → wry → webkit2gtk → gtk`), so it affects Linux builds only.
-  There is no fix we can apply until Tauri moves off gtk-rs 0.18; the
-  advisory is tracked upstream and disclosed here as accepted residual
-  risk.
-- `cargo audit` also reports **RUSTSEC-2024-0370** (`proc-macro-error`,
-  unmaintained). It arrives through the same Linux-only chain as `glib`
-  (`tauri → gtk → glib-macros`), so it affects Linux builds only, and no
-  action is possible until Tauri moves off gtk-rs 0.18. Accepted
-  residual risk for the same reason.
+- Dependency advisories are tracked by the weekly Dependency audits
+  workflow rather than hard-coded here. The formerly disclosed gtk-rs
+  0.18 chain warnings no longer apply: Tauri 2.13 moved the Linux chain
+  to gtk-rs 0.19 and glib 0.22, and `proc-macro-error` is no longer in
+  the resolved tree.
 
 ## 11. Reporting
 

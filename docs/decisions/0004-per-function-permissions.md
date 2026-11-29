@@ -1,5 +1,7 @@
 # 0004: Per-function permissions
 
+Status: accepted
+
 Decided 2026-11-17. Spike: branch `spike/fn-scope` (`spikes/fn-scope/`,
 real-ACL evidence in its README); shipped on `fn-permissions`.
 

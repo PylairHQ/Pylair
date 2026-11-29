@@ -1,11 +1,126 @@
 # Handoff
 
-Last rewritten 2026-11-17, updated for the rc.21 train against `main`
-at `db4a123` (after PR 97). What is kept here is what is still true:
-where each train stands, the release order, and the standing rules that
-AGENTS.md points at. Anything not listed here is in git history.
+Last rewritten 2026-11-29 for the rc.38 train against `main` at
+`e6deaa5` (after PR 224). Current npm train: `0.1.0-rc.38`. The
+"Where the tree is", release-order and standing-rules sections are
+current. Everything under "Train history" is historical evidence, not a
+statement of what is in flight.
 
 ## Where the tree is
+
+rc.38 is published on every registry:
+
+| Registry package | Published version |
+|---|---|
+| `tauri-plugin-pylair` on crates.io | `0.1.0-rc.29` |
+| `pylair` on PyPI | `0.1.0rc22` |
+| `pylair-ollama` on PyPI | `0.1.0rc3` |
+| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.38` |
+
+No release train is in flight. The next train starts from a clean
+`main`; bump, pins, publish and acceptance steps follow "Release order"
+below.
+
+The standing rules do not move per train: humans dispatch every publish;
+agents stop at green CI and a prepared commit; scaffold pins, template
+locks, learning examples, the root README and this header move together
+in the pins PR; platform results are reported for the OS that produced
+them; and the protocol and cancellation documents change with the code
+they describe. Details are in "Release order" and "Standing rules".
+
+## CI layout (macOS runner diet)
+
+macOS runners are capped at about five at a time, and a push used to ask
+for sixteen (eleven in `ci.yml`, five in `acceptance-registry.yml`), so
+jobs queued for fifteen minutes and timed out. Coverage is unchanged;
+jobs were moved and merged (details in AGENTS.md, "Build / lint / test"):
+
+- `ci.yml`: one `macOS checks` job (JS, Rust, Python, wrap-adapters suites
+  in sequence) and one `wrap acceptance (macos-latest)` job (three
+  frameworks in sequence); Linux and Windows keep one job per suite or
+  framework. Python edge dropped macOS. The M0 spike is its own workflow,
+  weekly and on demand.
+- A `changes` job skips the heavy jobs for docs-only changes. Required
+  checks are gated per step so they keep reporting (see AGENTS.md).
+- `acceptance-registry.yml`: push runs Linux and Windows only; a manual
+  dispatch keeps the whole matrix. A `plan` job builds the matrices.
+  The wrap matrix dropped macOS too: three per-framework legs starved
+  on the hosted arm64 pool (two were cancelled on acquisition in one
+  day), so `wrap-acceptance-macos` runs command/gradio/streamlit in
+  sequence via `scripts/wrap-acceptance/run-macos-registry.sh`; the
+  same shape as ci.yml's consolidated job, parametrized on SOURCE
+  (pack/registry) and EXPECT (expect_version). Dispatch macos-latest
+  jobs: 4 → 2 (the bridge `acceptance` leg is the other).
+- If macOS legs still starve, the next lever is the bridge `acceptance`
+  job's two macOS legs (scaffold, reference), which were left as they were.
+
+## Release order
+
+Humans dispatch every publish; an agent's job stops at green CI and a
+prepared bump commit (AGENTS.md, "Release rules").
+
+Before starting: check the bundled-interpreter pin is current
+(`PBS_TAG`/`PBS_VERSIONS`/`PBS_SHA256` in `packages/cli/src/build/pbs.ts`
+against the newest python-build-standalone release). pip-audit does not
+cover the bundled CPython.
+
+1. crates.io: `tauri-plugin-pylair`.
+2. PyPI: `pylair` and `pylair-ollama` (`release.yml`, `package` input).
+3. Regenerate both template `src-tauri/Cargo.lock` files against the
+   published crate and commit them (they ship verbatim in the npm tarball;
+   scaffold registry-mode apps, let cargo resolve, copy the locks back;
+   never hand-edit them).
+4. Move the learning examples in the same pins PR. Every
+   `examples/learn/*/package.json`, `src-tauri/Cargo.toml`,
+   `pyproject.toml` and `requirements.txt` must match the new compat tuple.
+   Regenerate each `package-lock.json`; update each `uv.lock`; and in all
+   five `src-tauri/Cargo.lock` files move the `tauri-plugin-pylair`
+   version and checksum lines together. The cli suite's learning-example
+   pin test is the tripwire.
+5. Move the orientation surfaces in the same pins PR: the root README
+   install and version paragraph, plus this file's header and "Where the
+   tree is" section. `scripts/check-orientation-docs.mjs` enforces the
+   README pins, the HANDOFF header version and the AGENTS workflow table
+   in the always-on Action pins job.
+6. Pack-mode acceptance CI green on that commit.
+7. npm trio under `--tag next`.
+8. Registry acceptance with `source=registry`. Its `learn examples
+   install (registry)` job runs a plain `npm ci` from each
+   `examples/learn` step's committed lockfile against the live registry
+   and typechecks; the post-publish proof that readers can install
+   every step. The pins PR's committed `@pylair` integrity hashes come
+   from a local pre-publish `npm pack`; npm pack is not guaranteed
+   byte-reproducible across hosts, but the bytes the publish produces
+   normally match (rc.37 did), so the check passes first time. If it
+   ever fails with EINTEGRITY, the fix is a small follow-up PR, not a
+   republish: refresh the five lockfiles' two `@pylair` entries each
+   from `npm view @pylair/client@<ver> dist.integrity` and
+   `npm view @pylair/cli@<ver> dist.integrity`, changing nothing else.
+
+Between a pin-bump commit and the actual publishes, pack-mode acceptance
+is expected red (it resolves the pins from the live registries).
+
+## Standing rules
+
+- Report Linux results as Linux results. Platform-gated code (pdeathsig,
+  process groups, Job Objects, ppid watchers) is proven only on its own
+  OS leg; a green macOS run says nothing about Linux or Windows code.
+- macOS is CI-tested only (README, Known limitations).
+- `docs/protocol-v1.md` and `docs/cancellation.md` are contracts: change
+  the doc in the same commit as the code.
+- Do not publish npm until CI is green on the pins commit.
+
+## Known flags for release notes
+
+- `cancel()` returns a `CancelOutcome`, not a boolean (breaking for
+  callers written as `if (await cancel(t))`). Introduced in the rc.6
+  train; the template has no cancel usage.
+- Windows: the runtime now starts suspended and is resumed after job
+  assignment. If the host dies in the microseconds between spawn and
+  assignment the suspended runtime is left behind as an inert process
+  (`docs/security.md` section 7).
+
+## Train history
 
 rc.17 is published: the crate at `0.1.0-rc.13`, `pylair` `0.1.0rc10`,
 `pylair-ollama` `0.1.0rc3` and the npm trio at `0.1.0-rc.17`.
@@ -154,7 +269,7 @@ template `Cargo.lock` files against the published crate (checksum
    `PYLAIR_WARM_EXPECTED` arms (resolved pylair 0.1.0rc13), so a
    `warm-workers` skip fails the leg on every OS.
 
-## Wrap mode W1 (launcher + supervisor), on branch `wrap-w1`
+### Wrap mode W1 (launcher + supervisor), on branch `wrap-w1`
 
 Wrap mode ships in 0.1.0. W1 is the plumbing only; nothing user-facing
 (CLI, config keys, window, navigation) exists yet.
@@ -200,7 +315,7 @@ and `python/pylair/tests/wrap_server.py` (the misbehaving test server).
 These start many Python processes; if one fails while a build is
 saturating the machine, rerun it before treating it as real.
 
-## Wrap mode W2 (CLI + config + window), on branch `wrap-w2`
+### Wrap mode W2 (CLI + config + window), on branch `wrap-w2`
 
 Builds on W1 (PR 92) and W3 (PR 93, the adapters). Everything a wrap app
 needs: config, CLI, the window.
@@ -602,7 +717,7 @@ below was skipped for rc.20 only.
   3. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.38`.
 
-## Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
+### Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
 
 Tauri 2.13 (crate, `@tauri-apps/api` and `@tauri-apps/cli` all released
 2026-11-28) cannot be adopted by editing pins in one pass, because of a
@@ -654,7 +769,7 @@ the Tauri pair (the npm probe is already generic, `probeCrate` would need
 the same treatment) and judge the minor alignment is a deliberate
 follow-up, not part of the rc.29 train.
 
-## Wrap mode W3 (Gradio and Streamlit adapters), on branch `wrap-w3`
+### Wrap mode W3 (Gradio and Streamlit adapters), on branch `wrap-w3`
 
 W3 adds the framework adapters on top of the W1 launcher. Still no
 user-facing surface: W2 owns config keys, `pylair wrap`, the window and
@@ -703,93 +818,6 @@ apps under `tests/wrap_apps/`; they need `uv sync --group wrap` and skip
 without it, so the default suite stays light. CI runs them in the
 `wrap-adapters` leg on Linux and Windows and as a suite of the `macOS
 checks` job on macOS.
-
-## CI layout (macOS runner diet)
-
-macOS runners are capped at about five at a time, and a push used to ask
-for sixteen (eleven in `ci.yml`, five in `acceptance-registry.yml`), so
-jobs queued for fifteen minutes and timed out. Coverage is unchanged;
-jobs were moved and merged (details in AGENTS.md, "Build / lint / test"):
-
-- `ci.yml`: one `macOS checks` job (JS, Rust, Python, wrap-adapters suites
-  in sequence) and one `wrap acceptance (macos-latest)` job (three
-  frameworks in sequence); Linux and Windows keep one job per suite or
-  framework. Python edge dropped macOS. The M0 spike is its own workflow,
-  weekly and on demand.
-- A `changes` job skips the heavy jobs for docs-only changes. Required
-  checks are gated per step so they keep reporting (see AGENTS.md).
-- `acceptance-registry.yml`: push runs Linux and Windows only; a manual
-  dispatch keeps the whole matrix. A `plan` job builds the matrices.
-  The wrap matrix dropped macOS too: three per-framework legs starved
-  on the hosted arm64 pool (two were cancelled on acquisition in one
-  day), so `wrap-acceptance-macos` runs command/gradio/streamlit in
-  sequence via `scripts/wrap-acceptance/run-macos-registry.sh` — the
-  same shape as ci.yml's consolidated job, parametrized on SOURCE
-  (pack/registry) and EXPECT (expect_version). Dispatch macos-latest
-  jobs: 4 → 2 (the bridge `acceptance` leg is the other).
-- If macOS legs still starve, the next lever is the bridge `acceptance`
-  job's two macOS legs (scaffold, reference), which were left as they were.
-
-## Release order
-
-Humans dispatch every publish; an agent's job stops at green CI and a
-prepared bump commit (AGENTS.md, "Release rules").
-
-Before starting: check the bundled-interpreter pin is current
-(`PBS_TAG`/`PBS_VERSIONS`/`PBS_SHA256` in `packages/cli/src/build/pbs.ts`
-against the newest python-build-standalone release). pip-audit does not
-cover the bundled CPython.
-
-1. crates.io: `tauri-plugin-pylair`.
-2. PyPI: `pylair` and `pylair-ollama` (`release.yml`, `package` input).
-3. Regenerate `packages/create-pylair/templates/default/src-tauri/Cargo.lock`
-   against the published crate and commit it (the lock ships verbatim in
-   the npm tarball; scaffold a registry-mode app, let cargo resolve, copy
-   the lock back; never hand-edit it).
-4. Move the learning examples in the same pins PR. Every
-   `examples/learn/*/package.json`, `src-tauri/Cargo.toml`,
-   `pyproject.toml` and `requirements.txt` must match the new compat tuple.
-   Regenerate each `package-lock.json`; update each `uv.lock`; and in all
-   three `src-tauri/Cargo.lock` files move the `tauri-plugin-pylair`
-   version and checksum lines together. The cli suite's learning-example
-   pin test is the tripwire.
-5. Pack-mode acceptance CI green on that commit.
-6. npm trio under `--tag next`.
-7. Registry acceptance with `source=registry`. Its `learn examples
-   install (registry)` job runs a plain `npm ci` from each
-   `examples/learn` step's committed lockfile against the live registry
-   and typechecks — the post-publish proof that readers can install
-   every step. The pins PR's committed `@pylair` integrity hashes come
-   from a local pre-publish `npm pack`; npm pack is not guaranteed
-   byte-reproducible across hosts, but the bytes the publish produces
-   normally match (rc.37 did), so the check passes first time. If it
-   ever fails with EINTEGRITY, the fix is a small follow-up PR, not a
-   republish: refresh the five lockfiles' two `@pylair` entries each
-   from `npm view @pylair/client@<ver> dist.integrity` and
-   `npm view @pylair/cli@<ver> dist.integrity`, changing nothing else.
-
-Between a pin-bump commit and the actual publishes, pack-mode acceptance
-is expected red (it resolves the pins from the live registries).
-
-## Standing rules
-
-- Report Linux results as Linux results. Platform-gated code (pdeathsig,
-  process groups, Job Objects, ppid watchers) is proven only on its own
-  OS leg; a green macOS run says nothing about Linux or Windows code.
-- macOS is CI-tested only (README, Known limitations).
-- `docs/protocol-v1.md` and `docs/cancellation.md` are contracts: change
-  the doc in the same commit as the code.
-- Do not publish npm until CI is green on the pins commit.
-
-## Known flags for release notes
-
-- `cancel()` returns a `CancelOutcome`, not a boolean (breaking for
-  callers written as `if (await cancel(t))`). Introduced in the rc.6
-  train; the template has no cancel usage.
-- Windows: the runtime now starts suspended and is resumed after job
-  assignment. If the host dies in the microseconds between spawn and
-  assignment the suspended runtime is left behind as an inert process
-  (`docs/security.md` section 7).
 
 ## Historical
 

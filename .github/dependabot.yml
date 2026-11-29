@@ -10,3 +10,38 @@ updates:
       actions:
         patterns:
           - "*"
+
+  # A Tauri minor bump will fail the Tauri alignment test until the crate
+  # and npm halves move together in a release-pins PR. That failure is
+  # intended; do not fix it by moving only one half.
+  # Root workspace entries only. packages/create-pylair/templates,
+  # examples/learn and examples/reference-app are outside these workspaces
+  # and intentionally get no Dependabot entries; their pins move through
+  # release trains, not bots.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      minor-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      minor-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
