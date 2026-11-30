@@ -568,7 +568,7 @@ impl Session<'_> {
         // Same last-words delivery as the shutdown path: a dying
         // runtime's queued responses resolve their own calls.
         let mut notifications = Vec::new();
-        drain_exited_inbox(
+        let truncated = drain_exited_inbox(
             &mut self.io,
             &mut self.pending,
             &mut self.tasks,
@@ -579,10 +579,134 @@ impl Session<'_> {
         )
         .await;
         for (method, params) in notifications {
-            self.on_diag_notification(&method, &params);
+            self.on_state_notification(&method, &params);
+        }
+        if let Some(t) = truncated {
+            self.note_drain_truncation(&t);
         }
         fail_all(&mut self.pending, proto::RUNTIME_CRASHED, &detail).await;
         ExitCause::Crashed(detail)
+    }
+
+    /// App readiness telemetry (decision 0007 §3/§4). Bounded and
+    /// best-effort: a malformed frame is dropped, never a reason to kill
+    /// the runtime — the protocol-violation path stays reserved for
+    /// frames that corrupt call/stream accounting. One implementation
+    /// for the live loop and the exit drain: a frame the runtime wrote
+    /// just before dying is the same state either way.
+    fn note_app_component_frame(&mut self, p: &Value) {
+        let phase = match p["phase"].as_str() {
+            Some("loading") => Some(AppPhase::Loading),
+            Some("ready") => Some(AppPhase::Ready),
+            Some("failed") => Some(AppPhase::Failed),
+            _ => None,
+        };
+        let name = p["name"].as_str().unwrap_or("");
+        let progress = p["progress"]
+            .as_f64()
+            .filter(|x| x.is_finite() && (0.0..=1.0).contains(x));
+        let detail = p["detail"].as_str().map(str::to_string);
+        let ev = match phase {
+            Some(phase) if !name.is_empty() => self
+                .sup
+                .health
+                .lock()
+                .unwrap()
+                .note_app_component(name, phase, progress, detail),
+            _ => None,
+        };
+        if let Some(payload) = ev {
+            self.sup.events.emit(RuntimeEvent::AppChanged(payload));
+        }
+    }
+
+    /// Owner binding (decision 0010 §2): the task_id in the payload only
+    /// RESOLVES the owner — the label itself comes from TaskMeta.owner,
+    /// never from Python or JS input. A register for a task this
+    /// generation doesn't know (or an owner-less one) cannot name a
+    /// window and is dropped. FIFO makes this land before the frame
+    /// carrying the $blob. One implementation for live and drain.
+    fn note_blob_register_frame(&mut self, p: &Value) {
+        let task = p["task_id"].as_u64();
+        let owner = task
+            .and_then(|t| self.tasks.get(&t))
+            .and_then(|m| m.owner.clone());
+        match owner {
+            Some(owner) => {
+                match crate::blobs::lock_blobs(&self.sup.blobs).register(p, &owner) {
+                    Ok(()) => {
+                        // Registered but not yet shipped — released if
+                        // the carrying frame never makes the page.
+                        if let (Some(t), Some(id)) = (task, p["id"].as_str()) {
+                            self.blob_pending.entry(t).or_default().push(id.to_string());
+                        }
+                    }
+                    Err(why) => {
+                        self.sup.events.emit(RuntimeEvent::Stderr(format!(
+                            "pylair: blob.register {} rejected: {why:?}",
+                            p["id"].as_str().unwrap_or("?")
+                        )));
+                        // The rejection is the task's problem: its
+                        // carrying frame is next on this FIFO, and that
+                        // frame's terminal (or next chunk) delivers it
+                        // as the error.
+                        if let Some(t) = task {
+                            self.blob_rejects.insert(t, why);
+                        }
+                    }
+                }
+            }
+            None => {
+                self.sup.events.emit(RuntimeEvent::Stderr(format!(
+                    "pylair: blob.register {} for unknown/owner-less task — dropped",
+                    p["id"].as_str().unwrap_or("?")
+                )));
+            }
+        }
+    }
+
+    /// Backend-initiated release — drop + unlink. The runtime is trusted
+    /// app code: no owner check here (the JS release path checks via
+    /// release_owned). One implementation for live and drain.
+    fn note_blob_release_frame(&mut self, p: &Value) {
+        let id = p["id"].as_str().unwrap_or_default();
+        crate::blobs::lock_blobs(&self.sup.blobs).release(id);
+    }
+
+    /// The single dispatch for state-bearing notifications, live and
+    /// draining alike: the drain must never reinvent routing — a frame
+    /// the runtime managed to write before exiting is exactly as
+    /// meaningful as one it wrote a second earlier.
+    pub(super) fn on_state_notification(&mut self, method: &str, p: &Value) {
+        match method {
+            "app.component" => self.note_app_component_frame(p),
+            "blob.register" => self.note_blob_register_frame(p),
+            "blob.release" => self.note_blob_release_frame(p),
+            "diag.stderr" | "diag.exception" | "diag.event" => {
+                self.on_diag_notification(method, p);
+            }
+            _ => {} // unknown notifications are ignored (spec §8)
+        }
+    }
+
+    /// Record a truncated exit drain: the hang guard fired, so frames
+    /// the runtime wrote were lost. Count and kinds is all that can be
+    /// known — the pipe's remaining bytes are unrecoverable by then.
+    pub(super) fn note_drain_truncation(&mut self, t: &super::DrainTruncation) {
+        let line = format!(
+            "exit drain hit the hang guard — dropped {} response(s) and {} notification(s) still queued (kinds: {})",
+            t.responses,
+            t.notification_methods.len(),
+            if t.notification_methods.is_empty() {
+                "none".to_string()
+            } else {
+                t.notification_methods.join(", ")
+            }
+        );
+        if let Some(d) = &self.sup.config.diagnostics {
+            d.stderr_runtime(Some(self.sup.generation), &line, None);
+        }
+        self.sup.events.emit(RuntimeEvent::Stderr(line));
     }
 
     pub(super) fn on_diag_notification(&mut self, method: &str, p: &Value) -> bool {
@@ -933,100 +1057,12 @@ impl Session<'_> {
                             self.finish_task(call_id, task);
                         }
                     }
-                    "app.component" => {
-                        // App readiness telemetry (decision 0007 §3/§4).
-                        // Bounded and best-effort: a malformed frame is
-                        // dropped, never a reason to kill the runtime —
-                        // the protocol-violation path stays reserved for
-                        // frames that corrupt call/stream accounting.
-                        let phase = match p["phase"].as_str() {
-                            Some("loading") => Some(AppPhase::Loading),
-                            Some("ready") => Some(AppPhase::Ready),
-                            Some("failed") => Some(AppPhase::Failed),
-                            _ => None,
-                        };
-                        let name = p["name"].as_str().unwrap_or("");
-                        let progress = p["progress"]
-                            .as_f64()
-                            .filter(|x| x.is_finite() && (0.0..=1.0).contains(x));
-                        let detail = p["detail"].as_str().map(str::to_string);
-                        let ev = match phase {
-                            Some(phase) if !name.is_empty() => self
-                                .sup
-                                .health
-                                .lock()
-                                .unwrap()
-                                .note_app_component(name, phase, progress, detail),
-                            _ => None,
-                        };
-                        if let Some(payload) = ev {
-                            self.sup.events.emit(RuntimeEvent::AppChanged(payload));
-                        }
-                    }
+                    "app.component" => self.note_app_component_frame(&p),
                     "diag.stderr" | "diag.exception" | "diag.event" => {
                         self.on_diag_notification(&method, &p);
                     }
-                    "blob.register" => {
-                        // Owner binding (decision 0010 §2): the task_id in
-                        // the payload only RESOLVES the owner — the label
-                        // itself comes from TaskMeta.owner, never from
-                        // Python or JS input. A register for a task this
-                        // generation doesn't know (or an owner-less one)
-                        // cannot name a window and is dropped. FIFO makes
-                        // this land before the frame carrying the $blob.
-                        let task = p["task_id"].as_u64();
-                        let owner = task
-                            .and_then(|t| self.tasks.get(&t))
-                            .and_then(|m| m.owner.clone());
-                        match owner {
-                            Some(owner) => {
-                                match crate::blobs::lock_blobs(&self.sup.blobs).register(&p, &owner)
-                                {
-                                    Ok(()) => {
-                                        // Registered but not yet
-                                        // shipped — released if the
-                                        // carrying frame never makes
-                                        // the page.
-                                        if let (Some(t), Some(id)) = (task, p["id"].as_str()) {
-                                            self.blob_pending
-                                                .entry(t)
-                                                .or_default()
-                                                .push(id.to_string());
-                                        }
-                                    }
-                                    Err(why) => {
-                                        self.sup.events.emit(RuntimeEvent::Stderr(format!(
-                                            "pylair: blob.register {} rejected: {why:?}",
-                                            p["id"].as_str().unwrap_or("?")
-                                        )));
-                                        // The rejection is the task's
-                                        // problem: its carrying frame is
-                                        // next on this FIFO, and that
-                                        // frame's terminal (or next chunk)
-                                        // delivers it as the error.
-                                        if let Some(t) = task {
-                                            self.blob_rejects.insert(t, why);
-                                        }
-                                    }
-                                }
-                            }
-                            None => {
-                                self.sup.events.emit(RuntimeEvent::Stderr(
-                                    format!(
-                                        "pylair: blob.register {} for unknown/owner-less task — dropped",
-                                        p["id"].as_str().unwrap_or("?")
-                                    ),
-                                ));
-                            }
-                        }
-                    }
-                    "blob.release" => {
-                        // Backend-initiated release — drop + unlink. The
-                        // runtime is trusted app code: no owner check here
-                        // (the JS release path checks via release_owned).
-                        let id = p["id"].as_str().unwrap_or_default();
-                        crate::blobs::lock_blobs(&self.sup.blobs).release(id);
-                    }
+                    "blob.register" => self.note_blob_register_frame(&p),
+                    "blob.release" => self.note_blob_release_frame(&p),
                     _ => {} // unknown notifications are ignored (spec §8)
                 }
             }

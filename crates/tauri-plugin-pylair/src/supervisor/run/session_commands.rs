@@ -496,7 +496,7 @@ impl Session<'_> {
         // deliver them so callers get what actually
         // happened, then sweep the rest.
         let mut notifications = Vec::new();
-        drain_exited_inbox(
+        let truncated = drain_exited_inbox(
             &mut self.io,
             &mut self.pending,
             &mut self.tasks,
@@ -507,7 +507,10 @@ impl Session<'_> {
         )
         .await;
         for (method, params) in notifications {
-            self.on_diag_notification(&method, &params);
+            self.on_state_notification(&method, &params);
+        }
+        if let Some(t) = truncated {
+            self.note_drain_truncation(&t);
         }
         fail_all(&mut self.pending, proto::RUNTIME_UNAVAILABLE, "shutdown").await;
         ControlFlow::Break(ExitCause::CleanShutdown)

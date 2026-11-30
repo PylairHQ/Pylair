@@ -8,6 +8,19 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Fixed
+
+- The supervisor's exit drain no longer drops state-bearing frames a
+  dying runtime wrote in its final instant. Drained `app.component`,
+  `blob.register` and `blob.release` notifications now go through the
+  same dispatch as live traffic instead of a diagnostics-only path that
+  silently discarded them, and the drain reads to pipe EOF rather than
+  racing a 250 ms wall-clock deadline — the deadline survives only as a
+  hang guard for a pipe held open past the exit, and when it fires the
+  loss is recorded in diagnostics with counts and kinds. Crash-time
+  readiness and blob state (and the final lines decision 0015's fatal
+  paths depend on) are now delivered deterministically.
+
 ## npm-v0.1.0-rc.39 (2026-11-29)
 
 ### Release diagnostics (decision 0015)

@@ -145,6 +145,12 @@ while True:
                 w({"jsonrpc": "2.0", "id": 1000000000 + i, "result": None})
             for t in a["finish"]:
                 finish(t, {"finished": t})
+            for n in a.get("burst_components", []):
+                w({"jsonrpc": "2.0", "method": "app.component",
+                   "params": {"name": n, "phase": "loading"}})
+            for b in a.get("burst_blobs", []):
+                w({"jsonrpc": "2.0", "method": "blob.register",
+                   "params": b})
             os._exit(a["code"])
         else:
             w({"jsonrpc": "2.0", "id": m["id"],
@@ -2593,4 +2599,90 @@ fn every_tokio_test_takes_the_children_lock() {
         bad.is_empty(),
         "these #[tokio::test]s do not start with `let _children = CHILDREN.read()/write().await;`: {bad:?}"
     );
+}
+
+/// The exit drain must deliver state-bearing notifications written in
+/// the same breath as the exit: a burst of `app.component` and
+/// `blob.register` frames immediately before death is exactly the
+/// evidence a crash carries (decision 0015) — dropping it because the
+/// exit won the `select!` race was the bug #246 worked around in the
+/// readiness tests.
+#[tokio::test]
+async fn exit_burst_of_component_and_blob_frames_is_always_delivered() {
+    let _children = CHILDREN.read().await;
+    let (h, rec, ready_at) = ready(json!({}), cfg()).await;
+    let (task, _result) = hold(&h, Some("win")).await;
+    // The held call gives the generation a live task with an owner, so
+    // blob.register can bind. `die` then writes the burst and exits in
+    // the same instant — every frame must still land.
+    h.call(
+        "die",
+        json!({
+            "finish": [],
+            "code": 3,
+            "burst_components": ["burst-a", "burst-b"],
+            "burst_blobs": [
+                {"task_id": task, "id": "burst-blob-1", "path": "x", "mime": "application/octet-stream", "bytes": 1}
+            ]
+        }),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    // Evidence that survives teardown: each first sighting emits one
+    // AppChanged event, and the registry entry for a window-owned blob
+    // outlives the generation that wrote it. Before the fix both frames
+    // were silently dropped whenever the exit won the select! race.
+    assert!(
+        eventually_apps(&rec, ready_at, 2).await,
+        "the component burst never became AppChanged events"
+    );
+    // The register is deliberately malformed (no blob dir is wired in
+    // this harness): routing it through the shared dispatch is what
+    // produces the rejection stderr at all — before the fix the frame
+    // was dropped silently, so this line is exact evidence of delivery.
+    assert!(
+        eventually_stderr(&rec, ready_at, "blob.register burst-blob-1").await,
+        "the blob.register burst never reached the dispatch"
+    );
+    stop(&h).await;
+}
+
+async fn eventually_apps(rec: &Rec, from: usize, want: usize) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if rec
+                .snapshot()
+                .iter()
+                .skip(from)
+                .filter(|e| matches!(e, Ev::App))
+                .count()
+                >= want
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+async fn eventually_stderr(rec: &Rec, from: usize, needle: &str) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if rec
+                .snapshot()
+                .iter()
+                .skip(from)
+                .any(|e| matches!(e, Ev::Stderr(l) if l.contains(needle)))
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
 }

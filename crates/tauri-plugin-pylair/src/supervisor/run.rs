@@ -988,11 +988,32 @@ fn fail_command_fast(c: Command, why: &str) {
     }
 }
 
+/// Hang guard for the exit drain, never the normal terminator: once the
+/// child is gone its stdout reaches EOF as soon as the pipe is empty, so
+/// the drain ends exactly when everything the runtime wrote has been
+/// delivered. The guard exists only for a pipe held open past the exit —
+/// a grandchild that inherited the fd and never closes it — and its
+/// length is restart latency in exactly that case, nothing else.
+pub(super) const DRAIN_HANG_GUARD: Duration = Duration::from_secs(2);
+
+/// What the drain could not deliver because the hang guard fired.
+/// Counts and kinds only — the frames themselves are lost by definition.
+#[derive(Default)]
+pub(super) struct DrainTruncation {
+    pub responses: u64,
+    pub notification_methods: Vec<String>,
+}
+
 /// Deliver every response the runtime managed to write before it exited.
 /// `wait()` can report the exit while bytes still sit unread in the pipe —
 /// without this drain, `fail_all` would overwrite the runtime's actual
 /// last words (TASK_CANCELLED, real results) with a generic code.
-/// Bounded: at most 250ms of parsing whatever the pipe still holds.
+/// EOF-led: reads until the reader task's channel closes, which happens
+/// exactly at pipe EOF, so every frame the runtime wrote is delivered no
+/// matter how loaded the machine. The wall-clock hang guard covers only
+/// a pipe held open past the exit (a grandchild inheriting the fd); when
+/// it fires, what remained queued is counted so the caller can record
+/// the loss in diagnostics.
 async fn drain_exited_inbox(
     io: &mut ChildIo,
     pending: &mut HashMap<u64, PendingKind>,
@@ -1001,16 +1022,17 @@ async fn drain_exited_inbox(
     done_tasks: &mut HashSet<u64>,
     fair: &FairnessRef,
     notifications: &mut Vec<(String, Value)>,
-) {
-    let deadline = Instant::now() + Duration::from_millis(250);
+) -> Option<DrainTruncation> {
+    let deadline = Instant::now() + DRAIN_HANG_GUARD;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return;
+            break;
         }
         let msg = match timeout(left, io.msg_in.recv()).await {
             Ok(Some(m)) => m,
-            _ => return, // channel closed (reader hit EOF) or nothing left
+            Ok(None) => return None, // reader hit EOF: everything delivered
+            Err(_) => break,         // hang guard: pipe held open past exit
         };
         let (id, result, error) = match msg {
             Ok(InMsg::Response { id, result, error }) => (id, result, error),
@@ -1049,6 +1071,18 @@ async fn drain_exited_inbox(
             done_tasks.insert(task);
         }
     }
+    // The hang guard fired: count what is still queued so the caller can
+    // record the loss. Bytes still inside the pipe itself are unknowable
+    // from here — only what the reader already forwarded can be counted.
+    let mut t = DrainTruncation::default();
+    while let Ok(m) = io.msg_in.try_recv() {
+        match m {
+            Ok(InMsg::Response { .. }) => t.responses += 1,
+            Ok(InMsg::Notification { method, .. }) => t.notification_methods.push(method),
+            _ => {}
+        }
+    }
+    Some(t)
 }
 
 async fn fail_all(pending: &mut HashMap<u64, PendingKind>, code: i64, msg: &str) {
