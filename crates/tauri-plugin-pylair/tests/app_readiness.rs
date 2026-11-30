@@ -106,15 +106,28 @@ while True:
         w({"jsonrpc":"2.0","id": m["id"],"result": None}); break
 "#;
 
-/// hello, one component report, immediate exit: the report belongs to
-/// a dead generation and the restart re-reports as a first sighting.
+/// hello, one component report, then wait for the gate file and exit.
+/// The generation must die only AFTER the host provably processed the
+/// report: a runtime that exits on its own schedule can have the frame
+/// still queued in `msg_in` when the exit wins the serving loop's
+/// `select!`, and the drain then decides what survives - a race no
+/// test can close from the outside. The gate makes death test-timed:
+/// the report is written, the test observes `AppChanged` (positive
+/// proof the actor processed it), and only then opens the gate, so no
+/// meaningful frame is ever in flight at exit. Pings go unanswered
+/// while polling - harmless: a miss at worst reads Unresponsive, which
+/// none of these tests key on, and `missed_pongs_to_kill` is far away.
 const FAKE_APP_DIES: &str = r#"
-import sys, struct, json
+import sys, struct, json, os, time
 def w(o):
     b = json.dumps(o).encode()
     sys.stdout.buffer.write(struct.pack(">I", len(b)) + b); sys.stdout.buffer.flush()
 w({"jsonrpc":"2.0","method":"hello","params":{"protocol":1,"exposes":[]}})
 w({"jsonrpc":"2.0","method":"app.component","params":{"name":"gen","phase":"loading"}})
+gate = sys.argv[1]
+while not os.path.exists(gate):
+    time.sleep(0.02)
+sys.exit(1)
 "#;
 
 /// A ready bridge runtime that never sends `app.component`: the old
@@ -219,6 +232,27 @@ fn spec(script: &str) -> SpawnSpec {
         cwd: None,
         ..Default::default()
     }
+}
+
+/// A spec whose script reads extra argv[1] - the gate file path for
+/// FAKE_APP_DIES.
+fn spec_argv(script: &str, arg: &std::path::Path) -> SpawnSpec {
+    let mut s = spec(script);
+    s.args.push(arg.to_string_lossy().into_owned());
+    s
+}
+
+/// A path that does not exist yet; the test creates it to let the
+/// gated fake exit.
+fn temp_gate(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "pylair-readiness-gate-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ))
 }
 
 fn fast_config() -> SupervisorConfig {
@@ -598,7 +632,8 @@ async fn app_state_clears_when_the_generation_dies() {
     let mut c = fast_config();
     c.breaker_crashes = 1; // park `failed` after the first crash
     let (events, rx) = tauri_plugin_pylair::supervisor::event_pair(64);
-    let h = spawn_h(spec(FAKE_APP_DIES), c, events);
+    let gate = temp_gate("clears");
+    let h = spawn_h(spec_argv(FAKE_APP_DIES, &gate), c, events);
     let log = pump(rx);
 
     // The event proves the report landed — the map itself lives only
@@ -607,6 +642,9 @@ async fn app_state_clears_when_the_generation_dies() {
         eventually(|| app_events(&log).len() == 1).await,
         "the generation's report never landed"
     );
+    // Only now may the generation die: no meaningful frame is in
+    // flight, so the exit drain has nothing to drop.
+    std::fs::write(&gate, b"1").unwrap();
     wait_state(&h, State::Failed).await;
     let s = h.health(None);
     assert!(
@@ -621,6 +659,7 @@ async fn app_state_clears_when_the_generation_dies() {
     );
     assert_eq!(app_events(&log).len(), 1, "{:?}", app_events(&log));
     h.shutdown().await;
+    let _ = std::fs::remove_file(&gate);
 }
 
 /// §5: a restarted generation reports independently — the same
@@ -633,9 +672,22 @@ async fn a_new_generation_reports_app_state_fresh() {
     let mut c = fast_config();
     c.breaker_crashes = 10; // keep restarting — never park `failed`
     let (events, rx) = tauri_plugin_pylair::supervisor::event_pair(64);
-    let h = spawn_h(spec(FAKE_APP_DIES), c, events);
+    let gate = temp_gate("fresh");
+    let h = spawn_h(spec_argv(FAKE_APP_DIES, &gate), c, events);
     let log = pump(rx);
 
+    // Generation 0's report must be provably processed before the
+    // generation dies - otherwise the exit drain can drop it and the
+    // first observed event would belong to a later generation. Once
+    // the gate exists every generation reports before exiting, so a
+    // later report landing is only a matter of time even if the drain
+    // eats some of them.
+    assert!(
+        eventually(|| !app_events(&log).is_empty()).await,
+        "generation 0's report never landed: {:?}",
+        app_events(&log)
+    );
+    std::fs::write(&gate, b"1").unwrap();
     assert!(
         eventually(|| {
             let evs = app_events(&log);
@@ -654,6 +706,7 @@ async fn a_new_generation_reports_app_state_fresh() {
     assert_eq!(later["phase"], json!("loading"));
     assert!(later["generation"].as_u64().unwrap() >= 1);
     h.shutdown().await;
+    let _ = std::fs::remove_file(&gate);
 }
 
 /// §5: an old runtime that never sends `app.component` leaves
@@ -799,7 +852,11 @@ async fn a_file_trigger_while_parked_respawns_the_runtime() {
     c.breaker_crashes = 1; // park after the first crash
     c.restart_trigger = Some(trigger.clone());
     let (events, rx) = tauri_plugin_pylair::supervisor::event_pair(64);
-    let h = spawn_h(spec(FAKE_APP_DIES), c, events);
+    // This test keys on crash/restart lifecycle, never on the report:
+    // open the gate up front so each generation dies at its first poll.
+    let gate = temp_gate("parked");
+    std::fs::write(&gate, b"1").unwrap();
+    let h = spawn_h(spec_argv(FAKE_APP_DIES, &gate), c, events);
     let log = pump(rx);
 
     wait_state(&h, State::Failed).await;
@@ -839,4 +896,5 @@ async fn a_file_trigger_while_parked_respawns_the_runtime() {
     );
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&gate);
 }
