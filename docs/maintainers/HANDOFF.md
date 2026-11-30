@@ -1,29 +1,33 @@
 # Handoff
 
-Last rewritten 2026-11-29 for the rc.39 train against `main` at
-`609fed5` (after PR 243). Current npm train: `0.1.0-rc.39`. The
+Last rewritten 2026-11-30 for the rc.40 train against `main` at
+`188a594` (after PR 248). Current npm train: `0.1.0-rc.40`. The
 "Where the tree is", release-order and standing-rules sections are
 current. Everything under "Train history" is historical evidence, not a
 statement of what is in flight.
 
 ## Where the tree is
 
-rc.39 is published on every registry:
+The rc.40 tuple: crate `0.1.0-rc.31` is live on crates.io, PyPI is
+skipped this train (`pylair` stays `0.1.0rc23`, `pylair-ollama` stays
+`0.1.0rc3`), and the npm trio moves to `0.1.0-rc.40` on publish:
 
-| Registry package | Published version |
+| Registry package | Version this train |
 |---|---|
-| `tauri-plugin-pylair` on crates.io | `0.1.0-rc.30` |
-| `pylair` on PyPI | `0.1.0rc23` |
-| `pylair-ollama` on PyPI | `0.1.0rc3` |
-| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.39` |
+| `tauri-plugin-pylair` on crates.io | `0.1.0-rc.31` (live) |
+| `pylair` on PyPI | `0.1.0rc23` (unchanged) |
+| `pylair-ollama` on PyPI | `0.1.0rc3` (unchanged) |
+| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.40` |
 
-The rc.39 train is in flight at this revision: every registry publish
-is live, and the post-publish registry acceptance remains - its first
-run failed the learn-examples install on the pre-publish integrity
-mismatch fixed in this revision (the rc.39 train-history entry has the
-incident and the policy change). The next train starts from a clean
-`main`; bump, pins, publish and acceptance steps follow "Release order"
-below.
+The rc.40 train is in flight at this revision: the crate publish is
+live and this is the pins PR. Remaining after it merges: pack-mode
+acceptance green on the commit, the npm trio publish under `--tag
+next`, then registry acceptance with `source=registry` and
+`expect_version 0.1.0-rc.40` - the first train whose learn-examples
+lockfiles carry no committed `@pylair` integrity, so the registry
+install leg is the proof of that policy change end to end. The next
+train starts from a clean `main`; bump, pins, publish and acceptance
+steps follow "Release order" below.
 
 The standing rules do not move per train: humans dispatch every publish;
 agents stop at green CI and a prepared commit; scaffold pins, template
@@ -780,6 +784,41 @@ below was skipped for rc.20 only.
 
   1. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.39`.
+
+  The rc.40 train is a crate-only train: the exit-drain fix and its
+  review follow-ups, with PyPI skipped (`python/` unchanged since
+  rc.30, so `pylair` stays `0.1.0rc23` and `pylair-ollama` stays
+  `0.1.0rc3`). PR 246 was test-only: it made the known-flaky timing
+  tests deterministic (dev-watch pipeline liveness, generation gate
+  death, stall-oscillation, handshake hang guards) and deliberately
+  left `child_exit_delivers_last_words` untouched as the intermittent
+  detector of the product bug. PR 247 was the product fix: the exit
+  drain had routed every drained notification to the diagnostics-only
+  path, silently dropping `app.component` and `blob.register` frames a
+  dying runtime wrote in its final instant, and its 250 ms wall-clock
+  deadline could truncate the drain before EOF under load. The drain
+  is now EOF-led with a 2 s hang guard, and feeds every frame in
+  arrival order through the exact per-frame handler the live loop
+  uses, so registers settle before the terminals carrying their blobs
+  and stream chunks reach their sinks ahead of theirs. PR 248 was the
+  release prep: it bumped the crate to `0.1.0-rc.31`, made the
+  drain-stop records honest (a violation stop names the violation
+  instead of blaming the hang guard, and the causing frame joins the
+  dropped count), and is published on crates.io. This pins PR moves
+  every scaffold-facing surface in one pass - npm trio `0.1.0-rc.40`,
+  crate pin `=0.1.0-rc.31`, pylair unchanged at `0.1.0rc23`, both
+  template Cargo.locks and all five example Cargo.locks at the rc.31
+  checksum, the learning package-locks regenerated, and the default
+  golden regenerated. It is also the first train under the step-8
+  integrity policy: the ten `@pylair` entries in the learning
+  package-locks carry version and resolved only, no committed
+  integrity. Remaining order:
+
+  1. pack-mode acceptance green on this commit (crate rc.31 is already
+     live; pylair rc.23 never left);
+  2. the npm trio under `--tag next`;
+  3. registry acceptance with `source=registry` and
+     `expect_version 0.1.0-rc.40`.
 
 ### Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
 
