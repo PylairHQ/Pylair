@@ -3226,9 +3226,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-pylair"
-version = "0.1.0-rc.30"
+version = "0.1.0-rc.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e7d80cfc2522c791ab9329eb1570903108e6244a4b9eac0f8864fee146fc6e6"
+checksum = "e9eb36fc97b74de528f1905fcc130d3adea1494a6b06cda565164dcaa5f6b888"
 dependencies = [
  "async-trait",
  "dunce",

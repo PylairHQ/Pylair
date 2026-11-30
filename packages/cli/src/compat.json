@@ -1,6 +1,13 @@
 {
-  "current": "0.1.0-rc.39",
+  "current": "0.1.0-rc.40",
   "releases": [
+    {
+      "npm": "0.1.0-rc.40",
+      "crate": "0.1.0-rc.31",
+      "pylair": "0.1.0rc23",
+      "date": "2026-11-30",
+      "notes": []
+    },
     {
       "npm": "0.1.0-rc.39",
       "crate": "0.1.0-rc.30",

@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-pylair = "=0.1.0-rc.30"
+tauri-plugin-pylair = "=0.1.0-rc.31"
 
 [features]
 default = []
