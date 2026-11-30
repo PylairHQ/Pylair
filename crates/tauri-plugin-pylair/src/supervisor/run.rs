@@ -996,12 +996,34 @@ fn fail_command_fast(c: Command, why: &str) {
 /// length is restart latency in exactly that case, nothing else.
 pub(super) const DRAIN_HANG_GUARD: Duration = Duration::from_secs(2);
 
-/// What the drain could not deliver because the hang guard fired.
-/// Counts and kinds only — the frames themselves are lost by definition.
+/// Why the exit drain stopped short of EOF. EOF is the only normal
+/// terminator; everything else is a loss the caller must record under
+/// its own name, because a violation stop and a hang-guard stop mean
+/// very different things about the runtime that just died.
+#[derive(Default)]
+pub(super) enum DrainStop {
+    /// A descendant held the pipe open past the exit until the guard
+    /// fired; frames may still be queued in the channel or the pipe.
+    #[default]
+    HangGuard,
+    /// The drain reached a frame whose live handling is a protocol
+    /// violation - malformed bytes, or a stream.chunk with no credit.
+    /// Nothing after a violation is trustworthy, so the drain ends at
+    /// it rather than re-entering kill paths on the consumed exit
+    /// channel. The string names the kind.
+    ProtocolViolation(&'static str),
+}
+
+/// What the drain could not deliver because it stopped early. Counts
+/// and kinds only - the frames themselves are lost by definition. The
+/// frame that caused a violation stop is counted here too: it was
+/// consumed, never delivered, and the loss report must not undercount.
 #[derive(Default)]
 pub(super) struct DrainTruncation {
     pub responses: u64,
     pub notification_methods: Vec<String>,
+    pub malformed: u64,
+    pub reason: DrainStop,
 }
 
 async fn fail_all(pending: &mut HashMap<u64, PendingKind>, code: i64, msg: &str) {

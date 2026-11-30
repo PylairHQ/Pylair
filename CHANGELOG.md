@@ -6,7 +6,7 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
-## Unreleased
+## npm-v0.1.0-rc.40 (unreleased)
 
 ### Fixed
 
@@ -27,6 +27,23 @@ what the GitHub releases page publishes.
   diagnostics with counts and kinds. Crash-time readiness and blob state
   (and the final lines decision 0015's fatal paths depend on) are now
   delivered deterministically.
+- When the exit drain stops early for a reason other than the hang
+  guard - a malformed frame or an uncredited stream.chunk, both protocol
+  violations after which nothing is trustworthy - the diagnostics record
+  now says so ("stopped at a protocol violation: <kind>") instead of
+  blaming the guard, and the frame that caused the stop is counted in
+  the dropped total it reports.
+
+### Fixes (test-only)
+
+- The timing-flaked tests fixed in #246 carry no product change: the
+  dev-watch burst test now proves the watcher pipeline live before
+  measuring, the readiness generation tests trigger runtime death only
+  after the generation's report is observed, the stall-recovery fake
+  oscillates its reported loop-stall so a load-induced missed pong can
+  no longer deadlock the diagnostic transition it waits on, and the
+  window-fairness handshake timeout is a hang guard rather than a
+  measurement.
 
 ## npm-v0.1.0-rc.39 (2026-11-29)
 
