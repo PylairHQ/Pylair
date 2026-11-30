@@ -88,8 +88,14 @@ while True:
             "stream": p.get("stream", "absent")}))
     if meth == "ping":
         if st["pong"]:
+            sv = st["stale"]
+            if isinstance(sv, list):
+                val = sv[st.get("si", 0) % len(sv)]
+                st["si"] = st.get("si", 0) + 1
+            else:
+                val = sv
             w({"jsonrpc": "2.0", "method": "pong",
-               "params": {"seq": p["seq"], "loop_stale_ms": st["stale"]}})
+               "params": {"seq": p["seq"], "loop_stale_ms": val}})
     elif meth == "shutdown":
         mode = plan.get("shutdown", "exit")
         if mode == "ignore":
@@ -820,7 +826,19 @@ async fn pong_stall_below_kill_limit_is_diagnostic_and_recovers() {
     c.loop_stall_kill = Some(Duration::from_secs(30));
     let (h, rec, ready_at) = ready(json!({}), c).await;
     let (task, mut result) = hold(&h, None).await;
-    h.call("set", json!({"stale": 1500}), None, Some(false))
+    // Oscillating evidence, not a constant stall: the diagnostic
+    // transition needs the state to be non-Unresponsive when a stall
+    // pong lands, and a load-induced missed pong can seize
+    // Unresponsive first (150ms is one scheduling hiccup on a loaded
+    // runner). A constant stall would then re-assert the same state
+    // forever — same-state detail changes emit nothing — and the
+    // needle transition could never happen: a deadlock, not a slow
+    // test. With alternation every healthy pong forces Ready and
+    // every stall pong re-attempts the needle, so the transition
+    // must occur within a few pong rounds whenever pongs flow at
+    // all. The 1.5s itself is the fake's self-report, classified by
+    // pure logic — no wall clock is being measured.
+    h.call("set", json!({"stale": [1500, 0]}), None, Some(false))
         .await
         .unwrap();
     let (u, _) = rec

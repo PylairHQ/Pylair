@@ -95,7 +95,17 @@ fn temp_gate() -> PathBuf {
 
 fn fast_config() -> SupervisorConfig {
     let mut c = SupervisorConfig::default();
-    c.hello_timeout = Duration::from_secs(5);
+    // No test in this file exercises the handshake timeout — it is
+    // environmental tolerance, and 5s is not guaranteed for python
+    // spawn+exec+hello on a runner crawling under full-suite
+    // parallelism. When it fires, the generation is killed and the
+    // crash-loop amplifies the very starvation that caused it, so a
+    // slow start compounds into blowing the readiness guard entirely.
+    // As a pure hang guard it belongs generous: the first generation
+    // then reaches Ready as fast as the machine can actually spawn
+    // python, and the wait_state ceiling stays the real guard. The
+    // gate tests in this file already use the same value.
+    c.hello_timeout = Duration::from_secs(30);
     c.ping_interval = Duration::from_secs(60);
     c.missed_pongs_to_kill = 1000;
     c.shutdown_grace = Duration::from_secs(2);
