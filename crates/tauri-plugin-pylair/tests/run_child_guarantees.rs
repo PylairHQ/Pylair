@@ -103,6 +103,10 @@ while True:
         if mode == "finish_first" and held:
             t = next(iter(held))
             finish(t, {"finished": t})
+        if mode == "violation_chunk" and held:
+            t = next(iter(held))
+            w({"jsonrpc": "2.0", "method": "stream.chunk",
+               "params": {"task": t, "seq": 0, "value": 0}})
         reply(m, {})
         break
     elif meth == "cancel":
@@ -2676,6 +2680,59 @@ async fn eventually_apps(rec: &Rec, from: usize, want: usize) -> bool {
     .is_ok()
 }
 
+/// Drain-stop honesty: when the drain ends at a protocol violation
+/// rather than the hang guard, the record must say so and must count
+/// the frame that caused the stop. The shutdown path is the
+/// deterministic entry: the actor is inside the shutdown command while
+/// the runtime writes, so the chunk is guaranteed to still be queued
+/// when the drain runs - no select race.
+#[tokio::test]
+async fn drain_stop_at_a_violation_says_so_and_counts_the_frame() {
+    let _children = CHILDREN.read().await;
+    let (h, rec, ready_at) = ready(json!({"shutdown": "violation_chunk"}), cfg()).await;
+    let (_task, _result) = hold(&h, Some("win")).await;
+    stop(&h).await;
+    let lines: Vec<_> = rec
+        .snapshot()
+        .iter()
+        .skip(ready_at)
+        .filter_map(|e| match e {
+            Ev::Stderr(l) => Some(l.clone()),
+            _ => None,
+        })
+        .collect();
+    let line = lines
+        .iter()
+        .find(|l| l.contains("exit drain"))
+        .unwrap_or_else(|| panic!("no drain record at all: {lines:?}"));
+    assert!(
+        line.contains("stopped at a protocol violation: uncredited stream.chunk"),
+        "the stop reason must name the violation, got: {line}"
+    );
+    assert!(
+        line.contains("1 notification(s)") && line.contains("stream.chunk"),
+        "the violating frame must be in the dropped count, got: {line}"
+    );
+}
+
+async fn eventually_stderr(rec: &Rec, from: usize, needle: &str) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if rec
+                .snapshot()
+                .iter()
+                .skip(from)
+                .any(|e| matches!(e, Ev::Stderr(l) if l.contains(needle)))
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
 /// FIFO drain ordering: a blob.register for a task must settle before
 /// the terminal that follows it on the wire. Here the register is
 /// rejected (no blob dir is wired in this harness), so the live
@@ -2709,8 +2766,15 @@ async fn exit_blob_register_settles_before_the_terminal_that_follows_it() {
         err.message.contains("blob.register rejected"),
         "expected the blob rejection as the call error, got: {err:?}"
     );
+    // No waiting needed here: the drain is strictly FIFO, so the
+    // register was processed before the terminal that just resolved -
+    // had it fallen through to the owner-less drop, the line would
+    // already be in the recording.
     assert!(
-        !eventually_stderr(&rec, ready_at, "owner-less").await,
+        !rec.snapshot()
+            .iter()
+            .skip(ready_at)
+            .any(|e| matches!(e, Ev::Stderr(l) if l.contains("owner-less"))),
         "the register must bind its owner while the task is still live"
     );
     stop(&h).await;
@@ -2751,22 +2815,4 @@ async fn exit_stream_chunks_reach_the_sink_before_the_terminal() {
     );
     assert_eq!(terminal.unwrap(), json!({"finished": task}));
     stop(&h).await;
-}
-
-async fn eventually_stderr(rec: &Rec, from: usize, needle: &str) -> bool {
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            if rec
-                .snapshot()
-                .iter()
-                .skip(from)
-                .any(|e| matches!(e, Ev::Stderr(l) if l.contains(needle)))
-            {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .is_ok()
 }

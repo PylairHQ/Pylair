@@ -564,15 +564,20 @@ impl Session<'_> {
     /// takes over.
     pub(super) async fn drain_exited_inbox(&mut self) -> Option<super::DrainTruncation> {
         let deadline = tokio::time::Instant::now() + super::DRAIN_HANG_GUARD;
+        let mut t = super::DrainTruncation::default();
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
+                t.reason = super::DrainStop::HangGuard;
                 break;
             }
             let msg = match timeout(left, self.io.msg_in.recv()).await {
                 Ok(Some(m)) => m,
                 Ok(None) => return None, // reader hit EOF: everything delivered
-                Err(_) => break,         // hang guard: pipe held open past exit
+                Err(_) => {
+                    t.reason = super::DrainStop::HangGuard;
+                    break;
+                }
             };
             match &msg {
                 Ok(InMsg::Notification { method, .. }) if method == "pong" => continue,
@@ -582,10 +587,18 @@ impl Session<'_> {
                         .and_then(|p| p["task"].as_u64())
                         .unwrap_or(0);
                     if self.tasks.get(&task).is_some_and(|m| m.credit == 0) {
+                        // The violating frame itself was consumed but
+                        // never delivered: it belongs in the count.
+                        t.notification_methods.push("stream.chunk".to_string());
+                        t.reason = super::DrainStop::ProtocolViolation("uncredited stream.chunk");
                         break;
                     }
                 }
-                Err(_) => break,
+                Err(_) => {
+                    t.malformed += 1;
+                    t.reason = super::DrainStop::ProtocolViolation("malformed frame");
+                    break;
+                }
                 _ => {}
             }
             // The returned ControlFlow is meaningless here: the session
@@ -593,15 +606,14 @@ impl Session<'_> {
             // fails whatever remains.
             let _ = self.on_frame(Some(msg)).await;
         }
-        // The hang guard fired: count what is still queued so the caller
-        // can record the loss. Bytes still inside the pipe itself are
-        // unknowable from here.
-        let mut t = super::DrainTruncation::default();
+        // The drain stopped early: count what is still queued so the
+        // caller can record the loss. Bytes still inside the pipe itself
+        // are unknowable from here.
         while let Ok(m) = self.io.msg_in.try_recv() {
             match m {
                 Ok(InMsg::Response { .. }) => t.responses += 1,
                 Ok(InMsg::Notification { method, .. }) => t.notification_methods.push(method),
-                _ => {}
+                Err(_) => t.malformed += 1,
             }
         }
         Some(t)
@@ -740,8 +752,19 @@ impl Session<'_> {
     /// the runtime wrote were lost. Count and kinds is all that can be
     /// known — the pipe's remaining bytes are unrecoverable by then.
     pub(super) fn note_drain_truncation(&mut self, t: &super::DrainTruncation) {
+        let why = match t.reason {
+            super::DrainStop::HangGuard => "hit the hang guard".to_string(),
+            super::DrainStop::ProtocolViolation(kind) => {
+                format!("stopped at a protocol violation: {kind}")
+            }
+        };
+        let malformed = if t.malformed > 0 {
+            format!(" and {} malformed frame(s)", t.malformed)
+        } else {
+            String::new()
+        };
         let line = format!(
-            "exit drain hit the hang guard — dropped {} response(s) and {} notification(s) still queued (kinds: {})",
+            "exit drain {why} - dropped {} response(s) and {} notification(s){malformed} not delivered (kinds: {})",
             t.responses,
             t.notification_methods.len(),
             if t.notification_methods.is_empty() {
