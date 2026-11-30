@@ -58,6 +58,7 @@ export function uvExportArgs(exported: string): string[] {
     "requirements-txt",
     "--no-dev",
     "--no-emit-project",
+    "--emit-index-url",
     "-o",
     exported,
   ];
@@ -69,16 +70,28 @@ export function requirementsHaveHashes(reqsText: string): boolean {
   return /\s--hash=/.test(reqsText);
 }
 
+/** True when an exported requirements file carries an extra index. */
+export function requirementsHaveExtraIndexes(reqsText: string): boolean {
+  return /^--extra-index-url\s/m.test(reqsText);
+}
+
 /** `uv pip install` args. `--require-hashes` is passed ONLY for the
  * requirements.txt fallback: an exported lock legitimately mixes hashed
  * registry deps with hash-less `file://` path deps, which the flag
- * would reject — and individual `--hash` entries are verified without
- * it anyway. */
+ * would reject. Individual `--hash` entries are verified without it
+ * anyway.
+ *
+ * `indexFallback` is only for an exported locked file with extra indexes.
+ * The export flattens per-package index associations, so uv's first-index
+ * rule can strand an exact pin on a lower-priority index. first-match
+ * restores the fallback while the exported hashes still fail closed if an
+ * index serves different bytes for the same version. */
 export function uvPipInstallArgs(
   python: string,
   target: string,
   reqsFile: string,
   requireHashes: boolean,
+  indexFallback = false,
 ): string[] {
   const args = [
     "pip",
@@ -91,6 +104,7 @@ export function uvPipInstallArgs(
     reqsFile,
   ];
   if (requireHashes) args.push("--require-hashes");
+  if (indexFallback) args.push("--index-strategy", "unsafe-first-match");
   return args;
 }
 
@@ -115,10 +129,12 @@ export async function stageEnv(
   const lock = join(appDir, "uv.lock");
   let reqsFile = reqs;
   let requireHashes = false;
+  let indexFallback = false;
   if (existsSync(lock)) {
     const exported = join(cacheDir, "requirements.exported.txt");
     await runTool(ui, "uv", uvExportArgs(exported), appDir, o);
     reqsFile = exported;
+    indexFallback = requirementsHaveExtraIndexes(readFileSync(exported, "utf-8"));
   } else if (!existsSync(reqs)) {
     ui.line(`no uv.lock and no ${reqs}: bundling stdlib only`);
     return;
@@ -129,5 +145,11 @@ export async function stageEnv(
     );
     requireHashes = requirementsHaveHashes(readFileSync(reqs, "utf-8"));
   }
-  await runTool(ui, "uv", uvPipInstallArgs(python, target, reqsFile, requireHashes), appDir, o);
+  await runTool(
+    ui,
+    "uv",
+    uvPipInstallArgs(python, target, reqsFile, requireHashes, indexFallback),
+    appDir,
+    o,
+  );
 }

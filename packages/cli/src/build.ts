@@ -95,7 +95,12 @@ export {
 } from "./build/binaries.js";
 export { hostTriple } from "./build/pbs.js";
 export { stageSource } from "./build/source.js";
-export { requirementsHaveHashes, uvExportArgs, uvPipInstallArgs } from "./build/python.js";
+export {
+  requirementsHaveExtraIndexes,
+  requirementsHaveHashes,
+  uvExportArgs,
+  uvPipInstallArgs,
+} from "./build/python.js";
 
 export interface BuildOptions {
   appDir: string;
