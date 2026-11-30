@@ -75,9 +75,12 @@ jobs:
           pnpm --filter t0-torch... build
       - name: Build installer
         shell: bash
+        # node on the built entrypoint, like ci.yml's create-pylair call:
+        # `pnpm exec pylair` needs a .bin link pnpm skipped at install time
+        # because packages/cli/dist did not exist yet on a fresh checkout.
         run: |
           START=$(date +%s)
-          pnpm exec pylair build --plain --bundles "${{ matrix.bundles }}"
+          node ../../packages/cli/dist/bin.js build --plain --bundles "${{ matrix.bundles }}"
           echo $(( $(date +%s) - START )) > .build-seconds
       - name: Install and self-test (deb payload)
         if: runner.os == 'Linux'
