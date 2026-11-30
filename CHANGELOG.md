@@ -8,6 +8,26 @@ what the GitHub releases page publishes.
 
 ## Unreleased
 
+### Fixed
+
+- The supervisor's exit drain no longer drops or reorders state-bearing
+  frames a dying runtime wrote in its final instant. The drain now feeds
+  every frame — responses, stream chunks and notifications alike — in
+  arrival order through the exact per-frame handler the live loop uses,
+  so a `blob.register` settles before the terminal carrying its `$blob`
+  and stream chunks reach their sink ahead of the terminal that follows
+  them. Responses delivered in the drain get the same blob settling
+  (forwarded-handle settlement, orphan release, register-rejection
+  substitution) as live traffic. Only what is meaningless after exit is
+  neutralised: pong frames (transport liveness and stall verdicts for a
+  generation that is already dead, including the state changes they
+  drive). The drain reads to pipe EOF rather than racing a wall-clock
+  deadline — the deadline survives only as a 2 s hang guard for a pipe
+  held open past the exit, and when it fires the loss is recorded in
+  diagnostics with counts and kinds. Crash-time readiness and blob state
+  (and the final lines decision 0015's fatal paths depend on) are now
+  delivered deterministically.
+
 ## npm-v0.1.0-rc.39 (2026-11-29)
 
 ### Release diagnostics (decision 0015)

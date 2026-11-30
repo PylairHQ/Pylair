@@ -143,8 +143,21 @@ while True:
         elif fn == "die":
             for i in range(a.get("junk", 0)):
                 w({"jsonrpc": "2.0", "id": 1000000000 + i, "result": None})
+            for b in a.get("pre_blobs", []):
+                w({"jsonrpc": "2.0", "method": "blob.register",
+                   "params": b})
+            if "pre_chunks" in a:
+                for i in range(a["pre_chunks"]["n"]):
+                    w({"jsonrpc": "2.0", "method": "stream.chunk",
+                       "params": {"task": a["pre_chunks"]["task"], "seq": i, "value": i}})
             for t in a["finish"]:
                 finish(t, {"finished": t})
+            for n in a.get("burst_components", []):
+                w({"jsonrpc": "2.0", "method": "app.component",
+                   "params": {"name": n, "phase": "loading"}})
+            for b in a.get("burst_blobs", []):
+                w({"jsonrpc": "2.0", "method": "blob.register",
+                   "params": b})
             os._exit(a["code"])
         else:
             w({"jsonrpc": "2.0", "id": m["id"],
@@ -2593,4 +2606,167 @@ fn every_tokio_test_takes_the_children_lock() {
         bad.is_empty(),
         "these #[tokio::test]s do not start with `let _children = CHILDREN.read()/write().await;`: {bad:?}"
     );
+}
+
+/// The exit drain must deliver state-bearing notifications written in
+/// the same breath as the exit: a burst of `app.component` and
+/// `blob.register` frames immediately before death is exactly the
+/// evidence a crash carries (decision 0015) — dropping it because the
+/// exit won the `select!` race was the bug #246 worked around in the
+/// readiness tests.
+#[tokio::test]
+async fn exit_burst_of_component_and_blob_frames_is_always_delivered() {
+    let _children = CHILDREN.read().await;
+    let (h, rec, ready_at) = ready(json!({}), cfg()).await;
+    let (task, _result) = hold(&h, Some("win")).await;
+    // The held call gives the generation a live task with an owner, so
+    // blob.register can bind. `die` then writes the burst and exits in
+    // the same instant — every frame must still land.
+    h.call(
+        "die",
+        json!({
+            "finish": [],
+            "code": 3,
+            "burst_components": ["burst-a", "burst-b"],
+            "burst_blobs": [
+                {"task_id": task, "id": "burst-blob-1", "path": "x", "mime": "application/octet-stream", "bytes": 1}
+            ]
+        }),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    // Evidence that survives teardown: each first sighting emits one
+    // AppChanged event, and the registry entry for a window-owned blob
+    // outlives the generation that wrote it. Before the fix both frames
+    // were silently dropped whenever the exit won the select! race.
+    assert!(
+        eventually_apps(&rec, ready_at, 2).await,
+        "the component burst never became AppChanged events"
+    );
+    // The register is deliberately malformed (no blob dir is wired in
+    // this harness): routing it through the shared dispatch is what
+    // produces the rejection stderr at all — before the fix the frame
+    // was dropped silently, so this line is exact evidence of delivery.
+    assert!(
+        eventually_stderr(&rec, ready_at, "blob.register burst-blob-1").await,
+        "the blob.register burst never reached the dispatch"
+    );
+    stop(&h).await;
+}
+
+async fn eventually_apps(rec: &Rec, from: usize, want: usize) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if rec
+                .snapshot()
+                .iter()
+                .skip(from)
+                .filter(|e| matches!(e, Ev::App))
+                .count()
+                >= want
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// FIFO drain ordering: a blob.register for a task must settle before
+/// the terminal that follows it on the wire. Here the register is
+/// rejected (no blob dir is wired in this harness), so the live
+/// behaviour is that the rejection replaces the call's result
+/// (decision 0010 §6). Pre-fix the drain buffered notifications behind
+/// responses: the terminal went out raw, and the register was then
+/// processed with the task already gone — dropped as "unknown/owner-less".
+#[tokio::test]
+async fn exit_blob_register_settles_before_the_terminal_that_follows_it() {
+    let _children = CHILDREN.read().await;
+    let (h, rec, ready_at) = ready(json!({}), cfg()).await;
+    let (task, result) = hold(&h, Some("win")).await;
+    h.call(
+        "die",
+        json!({
+            "finish": [task],
+            "code": 3,
+            "pre_blobs": [
+                {"task_id": task, "id": "fifo-blob", "path": "x", "mime": "application/octet-stream", "bytes": 1}
+            ]
+        }),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    let err = result_of(result)
+        .await
+        .expect_err("the rejection must replace the terminal, live-order");
+    assert!(
+        err.message.contains("blob.register rejected"),
+        "expected the blob rejection as the call error, got: {err:?}"
+    );
+    assert!(
+        !eventually_stderr(&rec, ready_at, "owner-less").await,
+        "the register must bind its owner while the task is still live"
+    );
+    stop(&h).await;
+}
+
+/// FIFO drain ordering: stream chunks written in the same instant as
+/// the exit must reach their sink before the terminal that follows
+/// them — a buffered-notification drain would deliver the terminal
+/// first and drop the chunks on the floor.
+#[tokio::test]
+async fn exit_stream_chunks_reach_the_sink_before_the_terminal() {
+    let _children = CHILDREN.read().await;
+    let (h, _rec, _ready_at) = ready(json!({}), cfg()).await;
+    let (task, rx) = h
+        .call_stream("hold", json!({}), None, Some(true))
+        .await
+        .expect("stream was rejected");
+    h.call("sync", json!(task), None, Some(false))
+        .await
+        .unwrap();
+    h.call(
+        "die",
+        json!({
+            "finish": [task],
+            "code": 3,
+            "pre_chunks": {"task": task, "n": 3}
+        }),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    let (seqs, terminal) = drain_stream(rx).await;
+    assert_eq!(
+        seqs,
+        vec![0, 1, 2],
+        "chunks must arrive before the terminal"
+    );
+    assert_eq!(terminal.unwrap(), json!({"finished": task}));
+    stop(&h).await;
+}
+
+async fn eventually_stderr(rec: &Rec, from: usize, needle: &str) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if rec
+                .snapshot()
+                .iter()
+                .skip(from)
+                .any(|e| matches!(e, Ev::Stderr(l) if l.contains(needle)))
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .is_ok()
 }

@@ -3,7 +3,7 @@
 //! generation from hello to teardown; its phases are listed at its top)
 //! and the helpers that fail or drain pending work.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ use super::platform_unix::PdeathAnchor;
 use super::spawn::spawn_child;
 use super::stderr::FatalMirrorDedupe;
 use super::stream::StreamSink;
-use super::wire::{cancel_outcome, jitter, mtime, Ctrl};
+use super::wire::{jitter, mtime, Ctrl};
 use crate::blobs::{BlobLimits, BlobRegistry, BlobRegistryRef};
 use crate::protocol::{self as proto, ErrorObj, InMsg};
 
@@ -988,67 +988,20 @@ fn fail_command_fast(c: Command, why: &str) {
     }
 }
 
-/// Deliver every response the runtime managed to write before it exited.
-/// `wait()` can report the exit while bytes still sit unread in the pipe —
-/// without this drain, `fail_all` would overwrite the runtime's actual
-/// last words (TASK_CANCELLED, real results) with a generic code.
-/// Bounded: at most 250ms of parsing whatever the pipe still holds.
-async fn drain_exited_inbox(
-    io: &mut ChildIo,
-    pending: &mut HashMap<u64, PendingKind>,
-    tasks: &mut HashMap<u64, TaskMeta>,
-    task_of_call: &mut HashMap<u64, u64>,
-    done_tasks: &mut HashSet<u64>,
-    fair: &FairnessRef,
-    notifications: &mut Vec<(String, Value)>,
-) {
-    let deadline = Instant::now() + Duration::from_millis(250);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return;
-        }
-        let msg = match timeout(left, io.msg_in.recv()).await {
-            Ok(Some(m)) => m,
-            _ => return, // channel closed (reader hit EOF) or nothing left
-        };
-        let (id, result, error) = match msg {
-            Ok(InMsg::Response { id, result, error }) => (id, result, error),
-            Ok(InMsg::Notification { method, params }) => {
-                // Diagnostics are the dying runtime's evidence, not moot
-                // traffic: the caller processes them after response delivery.
-                notifications.push((method, params.unwrap_or(Value::Null)));
-                continue;
-            }
-            _ => continue,
-        };
-        let out = match (result, error) {
-            (_, Some(e)) => Err(e),
-            (r, None) => Ok(r.unwrap_or(Value::Null)),
-        };
-        if let Some(kind) = pending.remove(&id) {
-            match kind {
-                PendingKind::Call(tx) => {
-                    let _ = tx.send(out);
-                }
-                PendingKind::Stream(sink) => sink.finish(out),
-                PendingKind::Cancel { respond } => {
-                    let _ = respond.send(cancel_outcome(&out));
-                }
-            }
-        }
-        if let Some(task) = task_of_call.remove(&id) {
-            if let Some(meta) = tasks.remove(&task) {
-                fair.lock()
-                    .unwrap()
-                    .note_finished(&meta.owner, meta.is_stream, meta.is_isolated);
-            }
-            if done_tasks.len() >= 1024 {
-                done_tasks.clear();
-            }
-            done_tasks.insert(task);
-        }
-    }
+/// Hang guard for the exit drain, never the normal terminator: once the
+/// child is gone its stdout reaches EOF as soon as the pipe is empty, so
+/// the drain ends exactly when everything the runtime wrote has been
+/// delivered. The guard exists only for a pipe held open past the exit —
+/// a grandchild that inherited the fd and never closes it — and its
+/// length is restart latency in exactly that case, nothing else.
+pub(super) const DRAIN_HANG_GUARD: Duration = Duration::from_secs(2);
+
+/// What the drain could not deliver because the hang guard fired.
+/// Counts and kinds only — the frames themselves are lost by definition.
+#[derive(Default)]
+pub(super) struct DrainTruncation {
+    pub responses: u64,
+    pub notification_methods: Vec<String>,
 }
 
 async fn fail_all(pending: &mut HashMap<u64, PendingKind>, code: i64, msg: &str) {
