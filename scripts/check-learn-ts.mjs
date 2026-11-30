@@ -195,12 +195,14 @@ try {
       for (const [path, info] of tarballInfo) {
         if (entry.resolved === `https://registry.npmjs.org${path}`) {
           entry.resolved = `${registry}${path}`;
-          // The compressed bytes npm pack produces are host-specific enough
-          // that a fresh CI pack need not have the committed post-publish
-          // integrity. This pre-publish harness checks installability and
-          // dependency resolution with the artifacts it just built; the real
-          // registry acceptance lane checks the committed integrity after
-          // publication. Keep every non-Pylair integrity byte locked.
+          // Pins PRs commit no integrity for the two Pylair entries (the
+          // correct hash cannot exist before the publish; see the release
+          // order in docs/maintainers/HANDOFF.md), and a fresh pack need
+          // not match any older committed value either, because npm pack
+          // output is not byte-reproducible across hosts. This pre-publish
+          // harness checks installability and dependency resolution with
+          // the artifacts it just built, verified against their own
+          // integrity here. Keep every non-Pylair integrity byte locked.
           entry.integrity = info.integrity;
         }
       }

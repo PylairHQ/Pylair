@@ -17,11 +17,13 @@ rc.39 is published on every registry:
 | `pylair-ollama` on PyPI | `0.1.0rc3` |
 | `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.39` |
 
-The rc.39 train is in flight at this revision: the crate and PyPI
-publishes are live, the npm trio publish and the post-publish registry
-acceptance remain (steps in the rc.39 train-history entry below). The
-next train starts from a clean `main`; bump, pins, publish and
-acceptance steps follow "Release order" below.
+The rc.39 train is in flight at this revision: every registry publish
+is live, and the post-publish registry acceptance remains - its first
+run failed the learn-examples install on the pre-publish integrity
+mismatch fixed in this revision (the rc.39 train-history entry has the
+incident and the policy change). The next train starts from a clean
+`main`; bump, pins, publish and acceptance steps follow "Release order"
+below.
 
 The standing rules do not move per train: humans dispatch every publish;
 agents stop at green CI and a prepared commit; scaffold pins, template
@@ -78,7 +80,10 @@ cover the bundled CPython.
    Regenerate each `package-lock.json`; update each `uv.lock`; and in all
    five `src-tauri/Cargo.lock` files move the `tauri-plugin-pylair`
    version and checksum lines together. The cli suite's learning-example
-   pin test is the tripwire.
+   pin test is the tripwire. In the package-locks, the two `@pylair`
+   entries move `version` and `resolved` only and carry no `integrity`:
+   the correct hash cannot exist before the npm publish, and a hash
+   from a local pre-publish pack is worse than none (see step 8).
 5. Move the orientation surfaces in the same pins PR: the root README
    install and version paragraph, plus this file's header and "Where the
    tree is" section. `scripts/check-orientation-docs.mjs` enforces the
@@ -90,14 +95,25 @@ cover the bundled CPython.
    install (registry)` job runs a plain `npm ci` from each
    `examples/learn` step's committed lockfile against the live registry
    and typechecks; the post-publish proof that readers can install
-   every step. The pins PR's committed `@pylair` integrity hashes come
-   from a local pre-publish `npm pack`; npm pack is not guaranteed
-   byte-reproducible across hosts, but the bytes the publish produces
-   normally match (rc.37 did), so the check passes first time. If it
-   ever fails with EINTEGRITY, the fix is a small follow-up PR, not a
-   republish: refresh the five lockfiles' two `@pylair` entries each
-   from `npm view @pylair/client@<ver> dist.integrity` and
-   `npm view @pylair/cli@<ver> dist.integrity`, changing nothing else.
+   every step. The two `@pylair` entries in those lockfiles carry no
+   `integrity`, by design: the correct hash cannot exist before the
+   publish, and `npm pack` output is not byte-reproducible across hosts,
+   so a hash committed pre-publish is a guess. rc.37 happened to match;
+   rc.39 did not, and every learning example on main failed a reader's
+   `npm ci` with EINTEGRITY (the post-publish registry acceptance leg
+   proved it) until the hashes were refreshed in a follow-up PR. The
+   omission is the reliable end state: `npm ci` accepts a missing
+   integrity without rewriting the lockfile (verified on npm 10 and
+   npm 11, cold cache, live registry), and pacote still verifies the
+   downloaded tarball against the registry metadata's own
+   `dist.integrity` (its registry fetcher adopts it unconditionally);
+   what the entries give up is only the independent committed pin,
+   which registry immutability already makes near-redundant. If a
+   future npm ever rejects the omission, the fallback is the small
+   follow-up PR, not a republish: refresh the five lockfiles' two
+   `@pylair` entries each from `npm view @pylair/client@<ver>
+   dist.integrity` and `npm view @pylair/cli@<ver> dist.integrity`,
+   changing nothing else.
 
 Between a pin-bump commit and the actual publishes, pack-mode acceptance
 is expected red (it resolves the pins from the live registries).
@@ -747,12 +763,22 @@ below was skipped for rc.20 only.
   all five learning examples regenerated - and restores the deferred
   diagnostics wiring to both templates exactly as PR 241 wrote it, so
   scaffold legs run full live + hidden bundle validation again.
-  Remaining order:
 
-  1. pack-mode acceptance green on this commit (crate rc.30 and pylair
-     rc.23 are already live);
-  2. the npm trio under `--tag next`;
-  3. registry acceptance with `source=registry` and
+  Pack-mode acceptance went green on the pins commit and the npm trio
+  publish followed, but the post-publish registry acceptance then
+  disproved the integrity assumption where it mattered: the published
+  tarballs do not match the pins PR's local pre-publish packs
+  byte-for-byte, so the learn-examples install leg failed every step's
+  `npm ci` with EINTEGRITY. rc.37's packed hashes happened to match the
+  publish; rc.39's did not, and "normally match" was never a sound
+  design. The follow-up fix refreshed the two `@pylair` entries in all
+  five learning package-locks from the live registry metadata, and the
+  release order changed so future pins PRs omit `integrity` on those
+  entries entirely (step 8): `npm ci` accepts the omission without
+  rewriting the lockfile, so the broken window between publish and
+  follow-up merge simply stops existing. Remaining order:
+
+  1. registry acceptance with `source=registry` and
      `expect_version 0.1.0-rc.39`.
 
 ### Tauri 2.13 upgrade ordering (rc.29 train prerequisite)
