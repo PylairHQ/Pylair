@@ -98,7 +98,7 @@ Unit sizes staged (Windows dev box; linux units gain `libgomp.so.1`,
 +292 KB each):
 
 | Variant | Unit on disk | Notes |
-|---|---:|---|
+| --- | ---: | --- |
 | `llama-server` (win CPU) | 63 MB | 56 files |
 | `llama-server-vulkan` (win) | 106 MB | adds ggml-vulkan.dll |
 | `llama-server-cuda` (win) | 1343 MB | bin + cudart merged, 56 files |
@@ -123,11 +123,11 @@ Unit sizes staged (Windows dev box; linux units gain `libgomp.so.1`,
   fast-fail, no fallback needed - Vulkan-by-default is safe on
   GPU-less machines on both OSes.
 
-CI `llamacpp-spike` results - **default configuration** (CPU + Vulkan
-on win/linux, Metal on arm64 macOS; no CUDA unit):
+CI `i0-llamacpp-spike.yml` results - **default configuration** (CPU +
+Vulkan on win/linux, Metal on arm64 macOS; no CUDA unit):
 
 | OS | Installer | `pylair build` | Variant used | `/health` | First token | Stream | Cancel |
-|---|---|---:|---|---:|---:|---|---|---|
+| --- | --- | ---: | --- | ---: | ---: | --- | --- | --- |
 | ubuntu-22.04 | 153 MB deb | 129 s | vulkan, devices `(none)` | 281 ms | 23 ms | 16 chunks | ok |
 | windows-latest | 37 MB NSIS | 396 s | vulkan, devices `(none)` | 328 ms | 15 ms | 16 chunks | ok |
 | macos-latest | 197 MB .app | 283 s | metal (arm64) | see launches | see launches | 16 chunks | ok |
@@ -135,7 +135,7 @@ on win/linux, Metal on arm64 macOS; no CUDA unit):
 macOS launch comparison (same job, two consecutive app launches):
 
 | Launch | `/health` | First token |
-|---|---:|---:|
+| --- | ---: | ---: |
 | cold (1st) | 32 434 ms | 2 002 ms |
 | warm (2nd) | 25 610 ms | 2 542 ms |
 
@@ -143,7 +143,7 @@ Earlier run WITH the CUDA unit bundled (kept as the labelled
 comparison; linux numbers predate the bundled libgomp):
 
 | OS | Installer (with CUDA) | `pylair build` |
-|---|---:|---:|
+| --- | ---: | ---: |
 | ubuntu-22.04 | 944 MB deb | 253 s |
 | windows-latest | 405 MB NSIS | 784 s |
 | macos-latest | 197 MB .app (no CUDA target) | 288 s |
@@ -165,10 +165,17 @@ comparison; linux numbers predate the bundled libgomp):
 - **macOS cold vs warm**: the probe removal took ~1 s off (32.4 s),
   and the warm launch only dropped to 25.6 s - the residual cost is
   NOT one-time Gatekeeper/dyld assessment (that would mostly vanish
-  on the second exec). It looks like per-process Metal shader
-  compilation/init at every server start; caching `ggml-metal`
-  state (GGML_METAL_EMBED_LIBRARY / precompiled metallib) is the
-  follow-up to investigate.
+  on the second exec). What it IS cannot be claimed: 0016a found the
+  macos-latest CI VM has no usable Metal device, so the Metal
+  backend may not even initialize there and "per-process Metal
+  shader compilation" stays an unproven hypothesis measured on a
+  Metal-less VM. For the record the b12655 macOS build does embed
+  its metallib (the asset ships only `libggml-metal.dylib`, no
+  `.metal`/`.metallib` file - upstream builds with
+  `GGML_METAL_EMBED_LIBRARY`), so no compile-on-first-use file is
+  missing. Model load, dyld fixups and per-process backend init are
+  equally plausible contributors; measure on real Apple Silicon
+  before naming a cause (open items).
 
 ## Proposed `pylair-llamacpp` API
 
@@ -214,10 +221,12 @@ download), crash policy (one restart after a short backoff, then
 
 Still open:
 
-- macOS warm-start: measured - warm launch is still ~25 s, so the
-  cost is per-process Metal shader compilation, not one-time OS
-  assessment. A first-launch progress surface won't help; investigate
-  metallib embedding / shader caching instead.
+- macOS warm-start: measured on the CI VM - warm launch is still
+  ~25 s, so the cost is not one-time OS assessment. But that VM has
+  no usable Metal device (0016a), so per-process Metal shader
+  compilation is only a hypothesis. Next step: measure cold and warm
+  start on real Apple Silicon; a first-launch progress surface is
+  premature until the cause is known.
 - The bundled `libgomp.so.1` is pinned to the jammy `libgomp1` deb;
   glibc floor and whether to rebuild it per LTS or vendor a static
   OpenMP build is a follow-up decision.
