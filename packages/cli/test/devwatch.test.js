@@ -123,7 +123,7 @@ describe("startDevWatch burst debounce", () => {
     // debounce-value-independent (five same-instant writes must
     // produce exactly one trigger either way), and the shorter window
     // keeps the probe phase below the time the original test spent
-    // waiting out a 150ms cycle — the fix must not make the test
+    // waiting out a 150ms cycle - the fix must not make the test
     // slower.
     const w = startDevWatch({
       srcDir: src,
@@ -135,11 +135,11 @@ describe("startDevWatch burst debounce", () => {
     });
 
     // fs.watch reports nothing until the platform stream is live, and it
-    // carries no readiness signal — on macOS FSEvents activation is finite
+    // carries no readiness signal - on macOS FSEvents activation is finite
     // but not instant, so a burst fired right after watch() can be dropped
     // whole. Prove the pipeline end-to-end first: probe writes, spaced past
     // the debounce so each can complete, until one produces a trigger.
-    // Probing is not retrying an assertion — it stimulates a lossy-by-platform
+    // Probing is not retrying an assertion - it stimulates a lossy-by-platform
     // stimulus until the system's own event evidences liveness. The 20s
     // ceiling is a hang guard, never the thing being tested.
     const probeDeadline = Date.now() + 20000;
@@ -164,7 +164,7 @@ describe("startDevWatch burst debounce", () => {
     // burst: five rapid saves
     for (let i = 0; i < 5; i++) writeFileSync(join(src, "app.py"), `x = ${i}\n`);
 
-    // onWrite fires synchronously with the exact trigger content — no
+    // onWrite fires synchronously with the exact trigger content - no
     // second fs.watch hop on the trigger file (a macOS event-loss risk of
     // its own). Poll the captured writes with a hang-guard ceiling.
     const burstDeadline = Date.now() + 20000;
@@ -179,7 +179,7 @@ describe("startDevWatch burst debounce", () => {
     // After a full additional debounce window any second trigger would
     // have fired: counting callbacks over that window must show exactly
     // one total. The window is generous for the same reason as the
-    // original test — a spurious second trigger's own timer is
+    // original test - a spurious second trigger's own timer is
     // event-loop work that starvation can delay.
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(callbacks, 1, "the burst must collapse into one trigger");

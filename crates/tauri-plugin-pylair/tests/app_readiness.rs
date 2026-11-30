@@ -110,12 +110,12 @@ while True:
 /// The generation must die only AFTER the host provably processed the
 /// report: a runtime that exits on its own schedule can have the frame
 /// still queued in `msg_in` when the exit wins the serving loop's
-/// `select!`, and the drain then decides what survives — a race no
+/// `select!`, and the drain then decides what survives - a race no
 /// test can close from the outside. The gate makes death test-timed:
 /// the report is written, the test observes `AppChanged` (positive
 /// proof the actor processed it), and only then opens the gate, so no
 /// meaningful frame is ever in flight at exit. Pings go unanswered
-/// while polling — harmless: a miss at worst reads Unresponsive, which
+/// while polling - harmless: a miss at worst reads Unresponsive, which
 /// none of these tests key on, and `missed_pongs_to_kill` is far away.
 const FAKE_APP_DIES: &str = r#"
 import sys, struct, json, os, time
@@ -234,7 +234,7 @@ fn spec(script: &str) -> SpawnSpec {
     }
 }
 
-/// A spec whose script reads extra argv[1] — the gate file path for
+/// A spec whose script reads extra argv[1] - the gate file path for
 /// FAKE_APP_DIES.
 fn spec_argv(script: &str, arg: &std::path::Path) -> SpawnSpec {
     let mut s = spec(script);
@@ -677,7 +677,7 @@ async fn a_new_generation_reports_app_state_fresh() {
     let log = pump(rx);
 
     // Generation 0's report must be provably processed before the
-    // generation dies — otherwise the exit drain can drop it and the
+    // generation dies - otherwise the exit drain can drop it and the
     // first observed event would belong to a later generation. Once
     // the gate exists every generation reports before exiting, so a
     // later report landing is only a matter of time even if the drain

@@ -95,7 +95,7 @@ fn temp_gate() -> PathBuf {
 
 fn fast_config() -> SupervisorConfig {
     let mut c = SupervisorConfig::default();
-    // No test in this file exercises the handshake timeout — it is
+    // No test in this file exercises the handshake timeout - it is
     // environmental tolerance, and 5s is not guaranteed for python
     // spawn+exec+hello on a runner crawling under full-suite
     // parallelism. When it fires, the generation is killed and the

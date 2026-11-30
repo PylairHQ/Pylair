@@ -831,13 +831,13 @@ async fn pong_stall_below_kill_limit_is_diagnostic_and_recovers() {
     // pong lands, and a load-induced missed pong can seize
     // Unresponsive first (150ms is one scheduling hiccup on a loaded
     // runner). A constant stall would then re-assert the same state
-    // forever — same-state detail changes emit nothing — and the
+    // forever - same-state detail changes emit nothing - and the
     // needle transition could never happen: a deadlock, not a slow
     // test. With alternation every healthy pong forces Ready and
     // every stall pong re-attempts the needle, so the transition
     // must occur within a few pong rounds whenever pongs flow at
     // all. The 1.5s itself is the fake's self-report, classified by
-    // pure logic — no wall clock is being measured.
+    // pure logic - no wall clock is being measured.
     h.call("set", json!({"stale": [1500, 0]}), None, Some(false))
         .await
         .unwrap();
