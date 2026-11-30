@@ -26,10 +26,12 @@ url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b126
 sha256 = "655857e8c4a795a0522743e4599395e0d7f829e812a3ed34216a8f6750f7c07d"
 executable = "llama-server.exe"
 
+# Linux units are assembled by scripts/prepare-units.mjs: upstream archive
+# + bundled libgomp.so.1 (libggml-*.so link it dynamically) + $ORIGIN rpath.
 [tool.pylair.binaries.llama-server.x86_64-unknown-linux-gnu]
-url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-ubuntu-x64.tar.gz"
-sha256 = "372088458e55305e10989066b6f8f82541e96e4278539091b5a67f2223c4bbaf"
-executable = "llama-b12655/llama-server"
+path = ".linux-units/llama-server"
+manifest = ".linux-units/llama-server.manifest.json"
+executable = "llama-server"
 
 [tool.pylair.binaries.llama-server.aarch64-apple-darwin]
 url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-macos-arm64.tar.gz"
@@ -53,13 +55,14 @@ sha256 = "099382dff04050afd8f86e01f40c2c7f914117ba0bc21a78dea92a7f3cfca4c5"
 executable = "llama-server.exe"
 
 [tool.pylair.binaries.llama-server-vulkan.x86_64-unknown-linux-gnu]
-url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-ubuntu-vulkan-x64.tar.gz"
-sha256 = "5b495fb0ec0ba5c7cf9e342fb2222b0ccea8a6d3a591c7a7331d4dd53c251c39"
-executable = "llama-b12655/llama-server"
+path = ".linux-units/llama-server-vulkan"
+manifest = ".linux-units/llama-server-vulkan.manifest.json"
+executable = "llama-server"
 
-# CUDA unit: two upstream archives (bin + cudart) merged by
-# scripts/prepare-units.mjs into .cuda-unit/<triple> + a per-file sha256
-# manifest; the individual asset hashes live in that script.
+# CUDA unit (opt-in, removed by `prepare-units.mjs --no-cuda`): two upstream
+# archives (bin + cudart) merged by scripts/prepare-units.mjs plus, on
+# linux, the bundled libgomp. Per-file sha256 manifests; the individual
+# asset hashes live in that script.
 [tool.pylair.binaries.llama-server-cuda]
 license = "MIT"
 license_file = "licenses/llama.cpp.txt"
@@ -70,6 +73,6 @@ manifest = ".cuda-unit/x86_64-pc-windows-msvc.manifest.json"
 executable = "llama-server.exe"
 
 [tool.pylair.binaries.llama-server-cuda.x86_64-unknown-linux-gnu]
-path = ".cuda-unit/x86_64-unknown-linux-gnu"
-manifest = ".cuda-unit/x86_64-unknown-linux-gnu.manifest.json"
+path = ".linux-units/llama-server-cuda"
+manifest = ".linux-units/llama-server-cuda.manifest.json"
 executable = "llama-server"

@@ -191,7 +191,9 @@ async def _start_llama() -> None:
                 {"variant": variant, "unit": unit, "result": "not-declared"}
             )
             continue
-        devices = await _list_devices(unit) if variant != "cpu" else None
+        # probe --list-devices : utile pour Vulkan (degradation silencieuse
+        # "(none)") ; inutile sur darwin (un seul candidat) et cpu.
+        devices = await _list_devices(unit) if variant == "vulkan" else None
         srv = Server(unit, variant)
         try:
             await srv.start(model)

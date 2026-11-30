@@ -14,21 +14,27 @@ stream des completions a travers le bridge avec annulation.
 | `llama-server-cuda` | bin + cudart fusionnes | win + linux x64 |
 
 Chaque archive upstream est epinglee en sha256 (dans `pyproject.toml`, ou
-dans `scripts/prepare-units.mjs` pour les deux archives CUDA fusionnees).
+dans `scripts/prepare-units.mjs` pour les archives fusionnees et le deb
+`libgomp1`).
 
 ## Workflow
 
 ```sh
-node scripts/prepare-units.mjs   # retire les units sans target hote ;
-                                 # assemble .cuda-unit/<triple> + manifest
+node scripts/prepare-units.mjs            # retire les units sans target hote ;
+                                          # assemble .cuda-unit (win) et
+                                          # .linux-units (libgomp inclus)
+node scripts/prepare-units.mjs --no-cuda  # configuration par defaut :
+                                          # retire llama-server-cuda
 pnpm install && uv sync
-pnpm exec pylair build           # ou: pnpm exec pylair dev
+pnpm exec pylair build                    # ou: pnpm exec pylair dev
 ```
 
 `prepare-units.mjs` est requis : 0014 exige une source par target pour
-chaque binary declare, et Vulkan/CUDA n'ont pas de cible macOS. Sur
-win/linux il telecharge aussi les deux archives CUDA (~750-815 MB) et les
-fusionne en une arborescence plate verifiee par manifest sha256.
+chaque binary declare, et Vulkan/CUDA n'ont pas de cible macOS. Sur linux
+il assemble chaque unit (archive upstream + `libgomp.so.1` epinglee +
+rpath `$ORIGIN` patchelf) ; sur Windows il fusionne les deux archives
+CUDA (~750 MB). Les units linux et cuda produisent un manifest sha256
+par fichier.
 
 ## Backend
 

@@ -38,27 +38,39 @@ the webview self-test on GPU-less runners.
 - **Ollama stays supported**; the future `pylair-llamacpp` package
   mirrors the `pylair-ollama` API so apps swap backends with one import.
   A `chat` template comes in a later PR; existing templates unchanged.
+- **Linux libgomp**: bundle `libgomp.so.1` inside each linux unit
+  (extracted from a sha256-pinned `libgomp1` .deb, `$ORIGIN` rpath per
+  0014). No system-package prerequisite.
+- **Unit presets**: `pylair-llamacpp` ships CPU, Vulkan and Metal unit
+  declarations with pinned hashes; an app may override any of them in
+  its own pyproject. CUDA is never a preset.
+- **CUDA delivery**: stays an opt-in bundled unit until the 0014 v2
+  lazy-download surface exists; it does not ship in the default config.
+- **Crash policy**: one restart after a short backoff, then `unhealthy`
+  via `app.component` with the stderr tail. Never a restart loop.
 
 ## Variant selection algorithm
 
 At startup, in order:
 
-1. **macOS arm64**: `llama-server` (Metal-capable build).
-   **macOS x64**: `llama-server` (CPU build).
+1. **macOS arm64**: `llama-server` (Metal-capable build), no probe -
+   single candidate, so `--list-devices` is skipped (it cost a 15 s
+   timeout on the first CI run).
+   **macOS x64**: `llama-server` (CPU build), same.
 2. **Windows/Linux**: if the app declares `llama-server-cuda` and the
    app explicitly selects it, use it. Otherwise try
-   `llama-server-vulkan`: probe with `--list-devices`, then start and
-   wait on `/health`. If the process exits or never becomes healthy,
-   record `fail-fast` with the stderr tail and fall back to
-   `llama-server` (CPU).
+   `llama-server-vulkan`: probe with `--list-devices` (Vulkan only -
+   it is the variant that can degrade silently to `(none)` devices),
+   then start and wait on `/health`. If the process exits or never
+   becomes healthy, record `fail-fast` with the stderr tail and fall
+   back to `llama-server` (CPU).
 3. Every attempt is recorded (`llama_status().attempts`): variant, unit,
    result (`started` / `fail-fast` / `not-declared`), startup time,
    device list, stderr tail.
 
-The CI job is the authority for the open branch of decision 2: on
-GPU-less GitHub runners, does the Vulkan build still reach `/health`
-(silent CPU fallback inside llama-server) or exit fast? Both are
-acceptable per the owner decision; the record says which.
+CI answered the open branch of decision 2: on GPU-less GitHub runners
+(Windows AND Linux) the Vulkan build reaches `/health` and serves on
+CPU internally - silent degradation, no fast-fail needed.
 
 ## Security model
 
@@ -82,21 +94,23 @@ acceptable per the owner decision; the record says which.
 
 ## Measurements
 
-Fill-in from the CI `llamacpp-spike` job summaries; local numbers
-(Windows dev box, AMD GPU) recorded during spike development:
+Unit sizes staged (Windows dev box; linux units gain `libgomp.so.1`,
++292 KB each):
 
 | Variant | Unit on disk | Notes |
 |---|---:|---|
 | `llama-server` (win CPU) | 63 MB | 56 files |
 | `llama-server-vulkan` (win) | 106 MB | adds ggml-vulkan.dll |
 | `llama-server-cuda` (win) | 1343 MB | bin + cudart merged, 56 files |
+| `llama-server` (linux) | upstream +292 KB | includes `libgomp.so.1` |
+| `llama-server-vulkan` (linux) | upstream +292 KB | includes `libgomp.so.1` |
 
 - CUDA is the extreme case predicted by 0014 §2: ~750 MB of archives,
   1.3-1.4 GB on disk per OS, inside every installer, update download
   and rollback cache. It validates "opt-in named unit, never default".
 - Cold start to `/health` (win CPU, SmolLM-135M Q2_K cached): ~1.3 s.
 - `llama-server --list-devices` exits 0 and prints `Vulkan0: ...` /
-  `(none)`; usable as the GPU probe.
+  `(none)`; usable as the GPU probe (Vulkan variant only).
 - CI model for the self-test: `second-state/SmolLM-135M-Instruct-GGUF`,
   `SmolLM-135M-Instruct-Q2_K.gguf`, Apache-2.0, 88,201,632 bytes
   (84 MB), sha256
@@ -109,29 +123,52 @@ Fill-in from the CI `llamacpp-spike` job summaries; local numbers
   fast-fail, no fallback needed - Vulkan-by-default is safe on
   GPU-less machines on both OSes.
 
-CI `llamacpp-spike` results (all three legs green, GPU-less runners):
+CI `llamacpp-spike` results - **default configuration** (CPU + Vulkan
+on win/linux, Metal on arm64 macOS; no CUDA unit):
 
 | OS | Installer | `pylair build` | Variant used | `/health` | First token | Stream | Cancel |
-|---|---|---:|---|---:|---:|---|---|
-| ubuntu-22.04 | 944 MB deb | 253 s | vulkan, devices `(none)` | 598 ms | 22 ms | 16 chunks | ok |
-| windows-latest | 405 MB NSIS | 784 s | vulkan, devices `(none)` | 313 ms | 12 ms | 16 chunks | ok |
-| macos-latest | 197 MB .app | 288 s | metal (arm64) | 33 172 ms | 1908 ms | 16 chunks | ok |
+|---|---|---:|---|---:|---:|---|---|---|
+| ubuntu-22.04 | 153 MB deb | 129 s | vulkan, devices `(none)` | 281 ms | 23 ms | 16 chunks | ok |
+| windows-latest | 37 MB NSIS | 396 s | vulkan, devices `(none)` | 328 ms | 15 ms | 16 chunks | ok |
+| macos-latest | 197 MB .app | 283 s | metal (arm64) | see launches | see launches | 16 chunks | ok |
 
-- Linux deb is large because all three units (incl. the 1.4 GB CUDA
-  unit) are staged uncompressed; NSIS compresses better.
-- macOS first launch is slow (33 s to `/health`, `--list-devices`
-  probe timed out at 15 s yet the server still started): likely
-  first-run Metal shader/dyld cost on ad-hoc-signed dylibs. Second
-  launch would tell; flagged in open questions.
-- **Linux runtime dep found**: the b12655 linux x86_64 binaries link
-  `libgomp.so.1` (OpenMP) dynamically. In a clean ubuntu:22.04 container
-  both the Vulkan and CPU units fail `rc=127` ("error while loading
-  shared libraries"); installing `libgomp1` fixes it. The fallback chain
-  behaved correctly (Vulkan fast-fail detected, CPU attempted, both
-  failures reported with stderr tails). This breaks the zero-prerequisite
-  goal on bare Linux unless we either bundle `libgomp.so.1` inside the
-  unit (rpath `$ORIGIN`, per 0014 §rpath handling) or keep a documented
-  system-package prerequisite. Open question below.
+macOS launch comparison (same job, two consecutive app launches):
+
+| Launch | `/health` | First token |
+|---|---:|---:|
+| cold (1st) | 32 434 ms | 2 002 ms |
+| warm (2nd) | 25 610 ms | 2 542 ms |
+
+Earlier run WITH the CUDA unit bundled (kept as the labelled
+comparison; linux numbers predate the bundled libgomp):
+
+| OS | Installer (with CUDA) | `pylair build` |
+|---|---:|---:|
+| ubuntu-22.04 | 944 MB deb | 253 s |
+| windows-latest | 405 MB NSIS | 784 s |
+| macos-latest | 197 MB .app (no CUDA target) | 288 s |
+
+- **Linux runtime dep found and fixed**: the b12655 linux binaries
+  link `libgomp.so.1` dynamically (`libggml-base.so` and
+  `libggml-cpu-*.so` NEED it; a bare ubuntu:22.04 container failed
+  `rc=127` on both units). Owner decision: bundle `libgomp.so.1`
+  inside each linux unit - extracted from the sha256-pinned
+  `libgomp1_12.3.0-1ubuntu1~22.04.3_amd64.deb` (+292 KB per unit),
+  with `$ORIGIN` patched into every ELF's rpath (RUNPATH is not
+  transitive to a `.so`'s own deps). The clean container self-test
+  runs WITHOUT `libgomp1` installed - proof lives in CI.
+- **Ubuntu deb shrank 944 MB -> 153 MB** in the default config (the
+  CUDA unit was the bulk); NSIS 405 MB -> 37 MB. Default-config
+  units: linux CPU 99 MB / Vulkan 143 MB (deref'd soname links +
+  libgomp), self-test passes in the bare container without
+  `libgomp1` installed.
+- **macOS cold vs warm**: the probe removal took ~1 s off (32.4 s),
+  and the warm launch only dropped to 25.6 s - the residual cost is
+  NOT one-time Gatekeeper/dyld assessment (that would mostly vanish
+  on the second exec). It looks like per-process Metal shader
+  compilation/init at every server start; caching `ggml-metal`
+  state (GGML_METAL_EMBED_LIBRARY / precompiled metallib) is the
+  follow-up to investigate.
 
 ## Proposed `pylair-llamacpp` API
 
@@ -150,8 +187,10 @@ s = await status()   # variant, model, ready state
 - Streaming chat and completion with bridge cancellation propagated to
   the HTTP request (same contract as `pylair_ollama.chat`).
 - Embeddings via `llama-server --embeddings`.
-- The package owns variant selection, spawn lifecycle, key and port;
-  apps declare the units in pyproject and call the API.
+- The package owns variant selection, spawn lifecycle, key and port.
+  It ships CPU, Vulkan and Metal unit presets (pinned hashes); an app
+  may override any preset in its own pyproject, and may additionally
+  declare the opt-in `llama-server-cuda` unit. CUDA is never a preset.
 
 ## macOS signing note
 
@@ -164,21 +203,24 @@ signing pipeline, but unsigned nested dylibs would fail the ticket.
 
 ## Open questions
 
-- Vulkan with no GPU/no loader: answered on Windows and Linux - the
-  unit starts, reports zero devices and serves on CPU. The Metal leg
-  took 33 s to first `/health` on macos-latest; measure warm start
-  before deciding whether a first-launch progress surface is needed.
-- Linux `libgomp.so.1`: bundle it in each linux unit (extra ~1 MB, needs
-  a `$ORIGIN` rpath check on the shipped binaries) or document
-  `libgomp1` as a prerequisite? Bundling keeps zero-prereq true.
-- Default-model size vs quality: Qwen2.5-1.5B Q4_K_M is ~1 GB on first
-  run; is a ~0.5B alternative acceptable for the `chat` template?
-- Should `pylair-llamacpp` ship the unit declarations itself (presets)
-  or keep them in each app's pyproject (auditability)?
-- CUDA as a lazy-download variant instead of a bundled unit once the
-  0014 v2 download surface exists?
-- Auto-restart policy for a crashed llama-server (none today: 0014 §4
-  leaves sidecar restarts to the app).
+Resolved by owner decisions (recorded above): Vulkan GPU-less behaviour
+(starts, `(none)` devices, serves on CPU), libgomp bundling (bundle it),
+default model (Qwen2.5-1.5B Q4_K_M; a ~0.5B instruct stays the documented
+lighter option for the `chat` template), unit presets (package ships
+CPU/Vulkan/Metal, overridable in the app pyproject, CUDA never a
+preset), CUDA delivery (opt-in bundled unit until 0014 v2 lazy
+download), crash policy (one restart after a short backoff, then
+`unhealthy` via `app.component` with the stderr tail - no loop).
+
+Still open:
+
+- macOS warm-start: measured - warm launch is still ~25 s, so the
+  cost is per-process Metal shader compilation, not one-time OS
+  assessment. A first-launch progress surface won't help; investigate
+  metallib embedding / shader caching instead.
+- The bundled `libgomp.so.1` is pinned to the jammy `libgomp1` deb;
+  glibc floor and whether to rebuild it per LTS or vendor a static
+  OpenMP build is a follow-up decision.
 
 ## Follow-up PRs
 

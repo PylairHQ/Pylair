@@ -1535,9 +1535,9 @@ jobs:
       - name: Install spike deps (standalone, not a workspace member)
         working-directory: ${{ env.APP_DIR }}
         run: pnpm install --frozen-lockfile
-      - name: Prepare binary units (strip mac-missing targets, merge CUDA)
+      - name: Prepare binary units (default config, no CUDA)
         working-directory: ${{ env.APP_DIR }}
-        run: node scripts/prepare-units.mjs
+        run: node scripts/prepare-units.mjs --no-cuda
       - name: Lock python deps
         working-directory: ${{ env.APP_DIR }}
         run: uv sync
@@ -1580,9 +1580,9 @@ jobs:
             set -eo pipefail; export DEBIAN_FRONTEND=noninteractive
             sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list
             for i in 1 2 3; do apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq && break || sleep 10; done
-            # libgomp1: llama.cpp release binaries link OpenMP dynamically —
-            # see docs/decisions/0016-bundled-inference.md (finding).
-            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -qq libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 ca-certificates xvfb libvulkan1 libgomp1 >/dev/null
+            # NO libgomp1 on purpose: the units bundle libgomp.so.1 with an
+            # $ORIGIN rpath (decision 0016) - this container proves it.
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -qq libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 ca-certificates xvfb libvulkan1 >/dev/null
             PYLAIR_SELF_TEST_WEBVIEW=1 timeout 300 xvfb-run -a /r/usr/bin/$APP_BIN 2>&1 | tee /tmp/wst.log
             grep -q "webview-self-test:" /tmp/wst.log'
       - name: Self-test installed app (Windows)
@@ -1650,7 +1650,7 @@ jobs:
         shell: bash
         run: |
           pnpm install --frozen-lockfile
-          node scripts/prepare-units.mjs
+          node scripts/prepare-units.mjs --no-cuda
           uv sync
           t0=$SECONDS
           CARGO_TARGET_DIR="$CARGO_TARGET_DIR" pnpm exec pylair build --bundles app
@@ -1669,11 +1669,20 @@ jobs:
           done
           echo "build time: ${BUILD_SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           du -sh "$APP"
-      - name: Self-test installed app
+      - name: Self-test installed app (two launches, cold + warm)
         working-directory: ${{ env.APP_DIR }}
         shell: bash
         run: |
           set -eo pipefail
           APP=$(find "$CARGO_TARGET_DIR/release/bundle/macos" -name '*.app' | head -1)
-          cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin             PYLAIR_SELF_TEST_WEBVIEW=1             perl -e 'alarm 300; exec @ARGV' "$APP/Contents/MacOS/$APP_BIN"             | tee /tmp/wst.log
-          grep -q "webview-self-test:" /tmp/wst.log
+          for n in 1 2; do
+            cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin \
+              PYLAIR_SELF_TEST_WEBVIEW=1 \
+              perl -e 'alarm 300; exec @ARGV' "$APP/Contents/MacOS/$APP_BIN" \
+              | tee "/tmp/wst-$n.log"
+            grep -q "webview-self-test:" "/tmp/wst-$n.log"
+            grep -o 'webview-self-test: {.*}' "/tmp/wst-$n.log" | tail -1 | sed 's/^webview-self-test: //' \
+              | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const m=JSON.parse(s).measurements;console.log('launch '+process.argv[1]+': /health '+m.server.startup_ms+' ms, first token '+m.first_token_ms+' ms, '+m.chunks+' chunks')})" $n \
+              | tee -a /tmp/i0-launches.txt
+          done
+          cat /tmp/i0-launches.txt >> "$GITHUB_STEP_SUMMARY"
