@@ -22,8 +22,8 @@ use super::super::stderr::cap_line_text;
 use super::super::stream::ChunkFail;
 use super::super::wire::{cancel_outcome, mtime, send_ctrl};
 use super::{
-    classify_pong, drain_exited_inbox, fail_all, kill_and_reap, ChildIo, ChildReadErr, ExitCause,
-    PendingKind, PongVerdict, Supervisor, TaskMeta,
+    classify_pong, fail_all, kill_and_reap, ChildIo, ChildReadErr, ExitCause, PendingKind,
+    PongVerdict, Supervisor, TaskMeta,
 };
 use crate::blobs::Reject;
 use crate::protocol::{self as proto, ErrorObj, InMsg};
@@ -547,6 +547,66 @@ impl Session<'_> {
         ControlFlow::Continue(())
     }
 
+    /// EOF-led drain of everything the dying runtime wrote, in arrival
+    /// order, through the exact per-frame handler the live loop uses.
+    /// FIFO is the point: a blob.register for a task must settle before
+    /// the terminal carrying its $blob, and stream chunks must reach
+    /// their sink before the terminal that follows them — buffering
+    /// notifications behind responses is what dropped the dying
+    /// runtime's evidence in the first place. Neutralized after exit:
+    /// pong (transport liveness, stall verdicts and the state changes
+    /// they drive are all meaningless for a generation that is already
+    /// dead — and a StallKill would try to kill a corpse), plus any
+    /// frame whose handling would re-enter kill_and_reap on the already
+    /// consumed exit channel: a malformed frame or an uncredited chunk
+    /// is a protocol violation, and nothing after a violation is
+    /// trustworthy anyway, so the drain simply ends there and the sweep
+    /// takes over.
+    pub(super) async fn drain_exited_inbox(&mut self) -> Option<super::DrainTruncation> {
+        let deadline = tokio::time::Instant::now() + super::DRAIN_HANG_GUARD;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let msg = match timeout(left, self.io.msg_in.recv()).await {
+                Ok(Some(m)) => m,
+                Ok(None) => return None, // reader hit EOF: everything delivered
+                Err(_) => break,         // hang guard: pipe held open past exit
+            };
+            match &msg {
+                Ok(InMsg::Notification { method, .. }) if method == "pong" => continue,
+                Ok(InMsg::Notification { method, params }) if method == "stream.chunk" => {
+                    let task = params
+                        .as_ref()
+                        .and_then(|p| p["task"].as_u64())
+                        .unwrap_or(0);
+                    if self.tasks.get(&task).is_some_and(|m| m.credit == 0) {
+                        break;
+                    }
+                }
+                Err(_) => break,
+                _ => {}
+            }
+            // The returned ControlFlow is meaningless here: the session
+            // is already exiting, and the sweep after this drain is what
+            // fails whatever remains.
+            let _ = self.on_frame(Some(msg)).await;
+        }
+        // The hang guard fired: count what is still queued so the caller
+        // can record the loss. Bytes still inside the pipe itself are
+        // unknowable from here.
+        let mut t = super::DrainTruncation::default();
+        while let Ok(m) = self.io.msg_in.try_recv() {
+            match m {
+                Ok(InMsg::Response { .. }) => t.responses += 1,
+                Ok(InMsg::Notification { method, .. }) => t.notification_methods.push(method),
+                _ => {}
+            }
+        }
+        Some(t)
+    }
+
     pub(super) async fn on_child_exit(
         &mut self,
         status: Result<io::Result<ExitStatus>, RecvError>,
@@ -567,20 +627,7 @@ impl Session<'_> {
         };
         // Same last-words delivery as the shutdown path: a dying
         // runtime's queued responses resolve their own calls.
-        let mut notifications = Vec::new();
-        let truncated = drain_exited_inbox(
-            &mut self.io,
-            &mut self.pending,
-            &mut self.tasks,
-            &mut self.task_of_call,
-            &mut self.done_tasks,
-            &self.sup.fair,
-            &mut notifications,
-        )
-        .await;
-        for (method, params) in notifications {
-            self.on_state_notification(&method, &params);
-        }
+        let truncated = self.drain_exited_inbox().await;
         if let Some(t) = truncated {
             self.note_drain_truncation(&t);
         }
@@ -1057,13 +1104,10 @@ impl Session<'_> {
                             self.finish_task(call_id, task);
                         }
                     }
-                    "app.component" => self.note_app_component_frame(&p),
-                    "diag.stderr" | "diag.exception" | "diag.event" => {
-                        self.on_diag_notification(&method, &p);
-                    }
-                    "blob.register" => self.note_blob_register_frame(&p),
-                    "blob.release" => self.note_blob_release_frame(&p),
-                    _ => {} // unknown notifications are ignored (spec §8)
+                    // One routing table (live and drain share it): pong
+                    // and stream.chunk above are the only frames with
+                    // session-mechanics handling of their own.
+                    _ => self.on_state_notification(&method, &p),
                 }
             }
             Some(Err(e)) => {

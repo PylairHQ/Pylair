@@ -15,9 +15,7 @@ use super::super::spawn::{CTRL_OUT_CAPACITY, FRAME_OUT_CAPACITY};
 use super::super::stream::StreamSink;
 use super::super::wire::{owner_allows, send_ctrl, send_ctrl_flushed, send_frame, SendFail};
 use super::session::Session;
-use super::{
-    drain_exited_inbox, fail_all, kill_and_reap, reject_stream, ExitCause, PendingKind, TaskMeta,
-};
+use super::{fail_all, kill_and_reap, reject_stream, ExitCause, PendingKind, TaskMeta};
 use crate::protocol::{self as proto, ErrorObj};
 
 impl Session<'_> {
@@ -495,20 +493,7 @@ impl Session<'_> {
         // (TASK_CANCELLED, results) before exiting —
         // deliver them so callers get what actually
         // happened, then sweep the rest.
-        let mut notifications = Vec::new();
-        let truncated = drain_exited_inbox(
-            &mut self.io,
-            &mut self.pending,
-            &mut self.tasks,
-            &mut self.task_of_call,
-            &mut self.done_tasks,
-            &self.sup.fair,
-            &mut notifications,
-        )
-        .await;
-        for (method, params) in notifications {
-            self.on_state_notification(&method, &params);
-        }
+        let truncated = self.drain_exited_inbox().await;
         if let Some(t) = truncated {
             self.note_drain_truncation(&t);
         }
