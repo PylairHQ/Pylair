@@ -1,0 +1,13 @@
+# Fetched/staged artifacts (reproduced by `pylair build` per-OS; never commit)
+src-tauri/resources/
+src-tauri/target/
+src-tauri/gen/
+src/api.generated.ts
+node_modules/
+dist/
+.venv/
+.pylair/
+# Measurement output (CI uploads it as an artifact; numbers live in
+# docs/decisions/0016a-torch-packaging-findings.md)
+measurements/
+.build-seconds

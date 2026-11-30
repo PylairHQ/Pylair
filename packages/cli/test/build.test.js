@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { matchGlob } from "../dist/glob.js";
-import { stageNotices, download, downloadWithRetry, downloadTimeoutMs, ensureTarball, uvExportArgs, uvPipInstallArgs, requirementsHaveHashes, PYC_INVALIDATION_MODE } from "../dist/build.js";
+import { stageNotices, download, downloadWithRetry, downloadTimeoutMs, ensureTarball, uvExportArgs, uvPipInstallArgs, requirementsHaveExtraIndexes, requirementsHaveHashes, PYC_INVALIDATION_MODE } from "../dist/build.js";
 import { DEFAULT_PRUNE, prune } from "../dist/prune.js";
 import { loadConfig, windowsSigningConfigured } from "../dist/config.js";
 
@@ -1255,6 +1255,7 @@ describe("uv export / pip-install flags", () => {
     const args = uvExportArgs("/tmp/out.txt");
     assert.ok(args.includes("--no-dev"));
     assert.ok(args.includes("--no-emit-project"));
+    assert.ok(args.includes("--emit-index-url"));
     assert.ok(args.includes("--frozen"));
   });
 
@@ -1271,6 +1272,18 @@ describe("uv export / pip-install flags", () => {
     assert.ok(!exported.includes("--require-hashes"));
     const fallback = uvPipInstallArgs("python3", "/t", "/r/r.txt", true);
     assert.ok(fallback.includes("--require-hashes"));
+  });
+
+  test("extra indexes opt into first-match fallback for exported locks", () => {
+    const withExtra = "--index-url https://pypi.org/simple\n--extra-index-url https://download.pytorch.org/whl/cpu\n";
+    assert.ok(requirementsHaveExtraIndexes(withExtra));
+    assert.ok(!requirementsHaveExtraIndexes("--index-url https://pypi.org/simple\n"));
+    const plain = uvPipInstallArgs("python3", "/t", "/r/r.exported.txt", false);
+    assert.ok(!plain.includes("--index-strategy"));
+    const multi = uvPipInstallArgs("python3", "/t", "/r/r.exported.txt", false, true);
+    const at = multi.indexOf("--index-strategy");
+    assert.notEqual(at, -1);
+    assert.equal(multi[at + 1], "unsafe-first-match");
   });
 });
 

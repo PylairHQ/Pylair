@@ -1,0 +1,27 @@
+{
+  "name": "t0-torch",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@pylair/client": "workspace:*",
+    "@tauri-apps/api": "~2.13",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@pylair/cli": "workspace:*",
+    "@tauri-apps/cli": "~2.13",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5.6",
+    "vite": "^7"
+  },
+  "description": "Torch packaging measurement spike"
+}

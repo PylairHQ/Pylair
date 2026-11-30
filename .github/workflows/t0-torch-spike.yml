@@ -1,0 +1,131 @@
+name: T0 torch spike
+
+# The T0 torch packaging spike (spikes/t0-torch): a sentence-transformers
+# app on torch CPU wheels, uv-locked with an explicit PyTorch index, model
+# fetched at run time through the model manager. Each leg builds the real
+# installer, installs it, and drives the app's --self-test-embed bridge
+# probe on the installed payload, then records the packaging measurements
+# docs/decisions/0016a needs. Like m0-spike it is evidence, not a gate:
+# every leg downloads about a gigabyte of wheels plus a Hugging Face
+# snapshot, so it runs weekly and on demand, never per push (three
+# installer builds per push, one on the scarcest runner, is how m0
+# learned to stop doing that). During the spike's own development the
+# workflow also ran on spike/** pushes because a new workflow cannot be
+# dispatched until it reaches main and the evidence had to exist before
+# merge.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 2"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON: "3.12"
+
+jobs:
+  t0-torch:
+    name: T0 torch (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            bundles: "deb"
+          - os: windows-latest
+            bundles: "nsis"
+          - os: macos-latest
+            bundles: "app"
+    defaults:
+      run:
+        working-directory: spikes/t0-torch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: spikes/t0-torch/src-tauri
+      - name: Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Install workspace deps and build the JS side
+        shell: bash
+        working-directory: .
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter t0-torch... build
+      - name: Build installer
+        shell: bash
+        # node on the built entrypoint, like ci.yml's create-pylair call:
+        # `pnpm exec pylair` needs a .bin link pnpm skipped at install time
+        # because packages/cli/dist did not exist yet on a fresh checkout.
+        run: |
+          START=$(date +%s)
+          node ../../packages/cli/dist/bin.js build --plain --bundles "${{ matrix.bundles }}"
+          echo $(( $(date +%s) - START )) > .build-seconds
+      - name: Install and self-test (deb payload)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          [ -n "$DEB" ] || { echo 'deb installer not found'; exit 1; }
+          dpkg -x "$DEB" /tmp/t0-debroot
+          EXE=/tmp/t0-debroot/usr/bin/t0-torch
+          RES=/tmp/t0-debroot/usr/lib/t0-torch
+          [ -x "$EXE" ] && [ -d "$RES/python" ] || { echo 'installed payload not found'; find /tmp/t0-debroot | head -50; exit 1; }
+          # The exe self-test never opens a window, but the binary still
+          # links webkit2gtk, present because the build needed it.
+          node scripts/measure.mjs --resources "$RES" --bundle-dir src-tauri/target/release/bundle --exe "$EXE" --out measurements/t0-Linux.json --build-seconds "$(cat .build-seconds)"
+      - name: Install and self-test (silent NSIS install)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $installer) { Write-Error 'nsis installer not found'; exit 1 }
+          # Start-Process does not propagate the installer's exit code, a
+          # failed /S install would be silently masked. Check it explicitly.
+          $inst = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($inst.ExitCode -ne 0) { Write-Error "nsis install exit $($inst.ExitCode)"; exit 1 }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles","${env:ProgramFiles(x86)}" `
+                -Recurse -Filter 't0-torch.exe' -Depth 4 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Write-Error 'installed t0-torch.exe not found'; exit 1 }
+          Write-Output "installed exe: $($exe.FullName)"
+          $resroot = Split-Path $exe.FullName -Parent
+          node scripts/measure.mjs --resources $resroot --bundle-dir src-tauri/target/release/bundle --exe $exe.FullName --out measurements/t0-Windows.json --build-seconds (Get-Content .build-seconds)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install and self-test (.app payload)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          APP=$(find src-tauri/target/release/bundle/macos -name '*.app' | head -1)
+          [ -n "$APP" ] || { echo '.app bundle not found'; exit 1; }
+          node scripts/measure.mjs --resources "$APP/Contents/Resources" --bundle-dir src-tauri/target/release/bundle --exe "$APP/Contents/MacOS/t0-torch" --out measurements/t0-macOS.json --build-seconds "$(cat .build-seconds)"
+      - name: Upload installer and measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: t0-torch-${{ matrix.os }}
+          path: |
+            spikes/t0-torch/measurements/*.json
+            spikes/t0-torch/src-tauri/target/release/bundle/**
+          if-no-files-found: error

@@ -15,10 +15,15 @@ pyproject.toml [tool.pylair] + src-tauri/tauri.conf.json
    (SHA256-verified against hashes committed in the CLI — a checksum
    fetched from the same release only catches corruption; tarball
    cached in .pylair/cache/ between builds)
-2. uv export --frozen from uv.lock → uv pip install --target
-   src-tauri/resources/site-packages using the bundled interpreter —
-   the SAME locked, hashed set `pylair dev` syncs (requirements.txt is
-   the no-lockfile fallback, with a drift warning)
+2. uv export --frozen --emit-index-url from uv.lock → uv pip install
+   --target src-tauri/resources/site-packages using the bundled
+   interpreter — the SAME locked, hashed set `pylair dev` syncs
+   (requirements.txt is the no-lockfile fallback, with a drift warning).
+   Exports that carry an extra index (e.g. PyTorch CPU wheels pinned via
+   [tool.uv.sources] + an explicit index) install with
+   --index-strategy unsafe-first-match so a pin that exists only on the
+   extra index can still resolve; per-pin --hash entries still verify
+   every wheel's bytes
 3. copy the app source dir into src-tauri/resources/
 4. prune the staged tree (default deny-list + app additions)
 5. precompile bytecode for site-packages and the app source with the
