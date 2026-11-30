@@ -1,0 +1,2 @@
+# uv.lock is authoritative for this spike. This file exists only because
+# requirements is the configured fallback path.
