@@ -7,14 +7,14 @@ name: T0 torch spike
 # probe on the installed payload, then records the packaging measurements
 # docs/decisions/0016a needs. Like m0-spike it is evidence, not a gate:
 # every leg downloads about a gigabyte of wheels plus a Hugging Face
-# snapshot, so it runs weekly and on demand. It also runs on spike/**
-# pushes because a new workflow cannot be dispatched until it reaches
-# main, and the spike's evidence has to exist before merge.
+# snapshot, so it runs weekly and on demand, never per push (three
+# installer builds per push, one on the scarcest runner, is how m0
+# learned to stop doing that). During the spike's own development the
+# workflow also ran on spike/** pushes because a new workflow cannot be
+# dispatched until it reaches main and the evidence had to exist before
+# merge.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "spike/**"
   schedule:
     - cron: "41 5 * * 2"
 

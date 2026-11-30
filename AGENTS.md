@@ -43,7 +43,7 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `audit.yml` | Runs cargo, pnpm and pip dependency audits weekly and on demand; never a PR gate. |
 | `bench.yml` | Runs the three-layer latency bench on all three OSes; manual only. |
 | `m0-spike.yml` | Re-runs the M0 packaging spike weekly and on demand as evidence, not a merge gate. |
-| `t0-torch-spike.yml` | Builds the T0 torch spike installer and runs the bridge embed self-test on all three OSes; weekly, on demand, and on `spike/**` pushes. |
+| `t0-torch-spike.yml` | Builds the T0 torch spike installer and runs the bridge embed self-test on all three OSes; weekly and on demand. |
 | `publish-crates.yml` | Publishes `tauri-plugin-pylair` to crates.io by manual dispatch with OIDC trusted publishing. |
 | `release.yml` | Publishes `pylair` or `pylair-ollama` to PyPI by manual dispatch with OIDC trusted publishing. |
 | `publish-npm.yml` | Publishes the npm trio by manual dispatch under the `next` dist-tag with OIDC trusted publishing. |

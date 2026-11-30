@@ -64,63 +64,75 @@ Caveats worth the guide's ink:
 
 ## Measured
 
-Windows (local build on this machine, win32/x64, `pylair build --bundles
-nsis`; installed via silent `/S` to `%LOCALAPPDATA%\t0-torch`):
+Numbers are from the `t0-torch-spike` CI legs (self-test ran on the
+installed payload: dpkg-extracted deb on Linux, silent `/S` NSIS install
+on Windows, `.app` contents on macOS). Windows was additionally
+reproduced on a local machine with identical sizes.
 
-| Metric | Value |
-|---|---|
-| site-packages | 1007.7 MiB |
-| staged resources total | 1069.2 MiB (interpreter 60.7 + site-packages + backend) |
-| NSIS installer | 193.7 MiB, leaving 1854.3 MiB headroom to the 2 GiB limit |
-| build wall time | 12m06s full (stage+verify ~40s, rust release ~1m20s, NSIS ~9m); stage-only 2m43s cold-download |
-| cold import, staged | torch 9.8s, then sentence-transformers +36.2s |
-| warm import, installed | torch 1.9s, sentence-transformers +4.6s |
-| bridge `--self-test-embed` | 15.2s wall on installed exe (model already cached): spawned bundled interpreter, Ready, call returned |
-| result | similarity 0.7052 vs -0.0176 for the unrelated sentence; torch 2.15.0+cpu, transformers 5.24.1, numpy 2.5.5 |
+| Metric | Linux (CI) | Windows (CI) | macOS (CI) |
+|---|---|---|---|
+| site-packages | 1181.3 MiB | 1007.7 MiB | 1032.7 MiB |
+| staged resources total | 1362.8 MiB (interpreter 180.6 + site-packages + backend) | 1084.5 MiB | 1128.5 MiB (interpreter 95.0 + site-packages + backend) |
+| installer / bundle | deb 410.3 MiB | NSIS 193.7 MiB, 1854.3 MiB headroom to the 2 GiB limit | `.app` bundle 1154.1 MiB (dmg not built in this leg) |
+| build wall time | 4m15s | 17m25s (12m06s local) | 5m19s |
+| import, CI runner | torch 1.5s, sentence-transformers +3.4s | torch 2.5s, sentence-transformers +5.4s | torch 1.8s, sentence-transformers +6.7s |
+| import, local cold page cache | - | torch 9.8s, sentence-transformers +36.2s | - |
+| bridge `--self-test-embed` | 7.9s wall, similarity 0.7052 | 15.4s wall (15.2s local), similarity 0.7052 | 10.4s wall, similarity 0.7052 |
+| versions | torch 2.15.0+cpu, transformers 5.24.1, numpy 2.5.5 | same | torch 2.15.0 (PyPI wheel, MPS build), transformers 5.24.1, numpy 2.5.5 |
 
-Largest site-packages directories (Windows): `torch` 513.4 MiB (of which
-`torch/lib` 360.3), `scipy` 109.2, `transformers` 107.2, `sympy` 65.9,
-`sklearn` 39.2, `numpy` + `numpy.libs` 51.2, `scipy.libs` 19.3,
-`networkx` 15.2.
+The identical 0.7052 similarity across OSes (and between bridge and
+direct-invocation measurements) confirms the same model, the same
+weights and the same code path everywhere. On macOS the leg ran on the
+standard PyPI wheel: the CI VM has no Metal device, torch logged
+"Skipping device ... does not support Metal 2.0" and quietly fell back
+to CPU, which is exactly the degradation a headless self-test wants to
+see.
 
-Safe-prune candidates (Windows, Python-only use): `**/*.lib` import
-libraries 43.3 MiB, `torch/include` headers 38.7 MiB, `torch/share` CMake
-metadata 0.3 MiB, `**/*.a` 0.2 MiB, about 82 MiB total. `torch/bin`
-(2.7 MiB) is deliberately NOT a candidate: runtime DLLs can live there.
-These are measurements for the guide; the spike prunes nothing extra.
+Largest site-packages directories (Linux / Windows / macOS MiB):
+`torch` 660.9 / 513.4 / 590.2 (of which `torch/lib` 460.6 / 360.3 /
+434.1 and `torch/bin` 52.0 / 2.7 / 7.7; the Linux wheel keeps runtime
+.so's under `bin`), `scipy` 102.5 / 109.2 / 94.3, `transformers`
+107.2 / 107.2 / 107.2, `sympy` 65.9 / 65.9 / 65.9, `sklearn`
+42.6 / 39.2 / 43.1, `networkx` 15.2 / 15.2 / 15.2.
 
-Windows path lengths: longest relative path inside site-packages is 130
-chars (under `torch-2.15.0+cpu.dist-info/licenses/third_party/cudnn_frontend/`;
-the CPU wheel still ships cudnn license dirs), longest absolute path in
-this checkout 218. Zero files ≥180 relative. No MAX_PATH flag, but a
-`%LOCALAPPDATA%\<long-user>` install adds ~40-50 chars, so the margin is
-real but not infinite; transformers' nested `__pycache__` names dominate
-the tail.
+Safe-prune candidates (Python-only use): `torch/include` headers
+38.0-38.7 MiB, `torch/share` CMake metadata 0.3 MiB, `**/*.lib` import
+libraries 43.3 MiB (Windows only), `**/*.a` 0.1-0.2 MiB; about 82 MiB
+total on Windows, 38-39 MiB on Linux and macOS. `torch/bin` is
+deliberately NOT a candidate: runtime binaries live there (52 MiB on
+Linux, 7.7 MiB on macOS, 2.7 MiB on Windows). These are measurements
+for the guide; the spike prunes nothing extra.
 
-Linux and macOS: numbers land in the `t0-torch-<os>` artifacts of the
-`t0-torch-spike` workflow (deb install → dpkg-extracted payload
-`--self-test-embed` on Linux; `.app/Contents/MacOS/t0-torch
---self-test-embed` on macOS). Table rows are appended to this record from
-the first green run on the spike branch.
+Path lengths: longest relative path inside site-packages is 130-137
+chars on all three OSes (cudnn license dirs under the `+cpu`
+dist-info on Linux/Windows; `torch/include/kai/` ARM matmul headers on
+macOS). Zero files ≥180 relative. On Windows the longest absolute path
+reached 218 in the local checkout; no MAX_PATH flag, but a
+`%LOCALAPPDATA%\<long-user>` install adds ~40-50 chars, so the margin
+is real but not infinite.
 
 ## Findings
 
-1. **The premise holds for CPU torch on Windows.** With the index fix,
-   `pylair build` produced a working 193.7 MiB installer from a ~1.1 GiB
-   staged tree; the installed app computed a real embedding over the
-   bridge with no system Python. Linux/macOS legs run in CI;
-   wheels exist for both (linux `+cpu`, macOS arm64 PyPI), so the risk is
-   in size and time, not resolution.
+1. **The premise holds for CPU torch on all three OSes.** With the
+   index fix, `pylair build` produced working installers (deb 410.3 MiB,
+   NSIS 193.7 MiB, `.app` 1154.1 MiB) from ~1.1-1.4 GiB staged trees,
+   and all three installed apps computed a real embedding over the
+   bridge with no system Python and byte-identical results
+   (similarity 0.7052 everywhere, PyPI-wheel torch on macOS included).
 2. **`uv export` index flattening was the only real gap**, and it is now
    handled with a tested, opt-in fallback. Apps that pin CUDA wheels the
    same way (explicit cu12x index) get the same path for free.
-3. **A torch-class app is a ~1 GiB site-packages and a ~200 MiB
-   installer.** Well inside the NSIS 2 GiB cap (~1.85 GiB headroom
-   measured). The guide should tell users to expect this class, and that
-   NSIS compression is effective on torch's native binaries (~5.7x here).
+3. **A torch-class app is a ~1-1.2 GiB site-packages and a 200-410 MiB
+   compressed installer.** Well inside the NSIS 2 GiB cap (~1.85 GiB
+   headroom measured). The macOS `.app` bundle ships uncompressed at
+   ~1.15 GiB (a dmg would compress it similarly). The guide should tell
+   users to expect this class, and that installer compression is
+   effective on torch's native binaries (~5.7x into NSIS, ~3.3x into
+   deb here).
 4. **Cold start is the real cost.** ~46s to `import torch +
-   sentence_transformers` on a cold page cache; ~6.5s warm. Model load is
-   cheap (~0.2-0.4s) once the snapshot is verified. Apps should surface
+   sentence_transformers` on a cold page cache (measured locally);
+   CI runners with warm caches do it in 5-8s. Model load is cheap
+   (~0.2-0.4s) once the snapshot is verified. Apps should surface
    readiness; `requires=` did its job (the bridge call simply waited).
 5. **The model manager kept ~90 MiB out of the installer.** The pinned
    snapshot fetched on first run into the app data dir, verified by
