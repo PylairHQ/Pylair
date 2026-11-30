@@ -6,7 +6,9 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
-## npm-v0.1.0-rc.39 (unreleased)
+## Unreleased
+
+## npm-v0.1.0-rc.39 (2026-11-29)
 
 ### Release diagnostics (decision 0015)
 
