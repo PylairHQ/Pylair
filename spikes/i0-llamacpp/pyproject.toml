@@ -1,0 +1,75 @@
+[project]
+name = "i0-llamacpp"
+version = "0.1.0"
+description = "Spike i0 - llama-server en binary unit (decision 0016)"
+requires-python = ">=3.12"
+dependencies = ["pylair", "httpx>=0.28,<1.0"]
+
+# In-repo path dep: this spike lives inside the pylair checkout.
+[tool.uv.sources]
+pylair = { path = "../../python/pylair" }
+
+[tool.pylair]
+app-module = "backend.app"
+source = "backend"
+requirements = "requirements.txt"
+python-version = "3.12"
+
+# ---- llama.cpp b12655 (release 2026-11-23) - every asset sha256-pinned ----
+# Default unit: CPU on win/linux, Metal on macOS arm64, CPU on macOS x64.
+[tool.pylair.binaries.llama-server]
+license = "MIT"
+license_file = "licenses/llama.cpp.txt"
+
+[tool.pylair.binaries.llama-server.x86_64-pc-windows-msvc]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-win-cpu-x64.zip"
+sha256 = "655857e8c4a795a0522743e4599395e0d7f829e812a3ed34216a8f6750f7c07d"
+executable = "llama-server.exe"
+
+[tool.pylair.binaries.llama-server.x86_64-unknown-linux-gnu]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-ubuntu-x64.tar.gz"
+sha256 = "372088458e55305e10989066b6f8f82541e96e4278539091b5a67f2223c4bbaf"
+executable = "llama-b12655/llama-server"
+
+[tool.pylair.binaries.llama-server.aarch64-apple-darwin]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-macos-arm64.tar.gz"
+sha256 = "03278e8ea62d83d89c9be49f7058d4dbc8a73948a94b77ef6f489e246cba2ae0"
+executable = "llama-b12655/llama-server"
+
+[tool.pylair.binaries.llama-server.x86_64-apple-darwin]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-macos-x64.tar.gz"
+sha256 = "3f89f56ffdddbf7caffdaed62afe64c169304f6398e3b81c61d56c0dc242897d"
+executable = "llama-b12655/llama-server"
+
+# Vulkan unit: win/linux only (scripts/prepare-units.mjs strips it on macOS,
+# where 0014 requires one source per declared target).
+[tool.pylair.binaries.llama-server-vulkan]
+license = "MIT"
+license_file = "licenses/llama.cpp.txt"
+
+[tool.pylair.binaries.llama-server-vulkan.x86_64-pc-windows-msvc]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-win-vulkan-x64.zip"
+sha256 = "099382dff04050afd8f86e01f40c2c7f914117ba0bc21a78dea92a7f3cfca4c5"
+executable = "llama-server.exe"
+
+[tool.pylair.binaries.llama-server-vulkan.x86_64-unknown-linux-gnu]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b12655/llama-b12655-bin-ubuntu-vulkan-x64.tar.gz"
+sha256 = "5b495fb0ec0ba5c7cf9e342fb2222b0ccea8a6d3a591c7a7331d4dd53c251c39"
+executable = "llama-b12655/llama-server"
+
+# CUDA unit: two upstream archives (bin + cudart) merged by
+# scripts/prepare-units.mjs into .cuda-unit/<triple> + a per-file sha256
+# manifest; the individual asset hashes live in that script.
+[tool.pylair.binaries.llama-server-cuda]
+license = "MIT"
+license_file = "licenses/llama.cpp.txt"
+
+[tool.pylair.binaries.llama-server-cuda.x86_64-pc-windows-msvc]
+path = ".cuda-unit/x86_64-pc-windows-msvc"
+manifest = ".cuda-unit/x86_64-pc-windows-msvc.manifest.json"
+executable = "llama-server.exe"
+
+[tool.pylair.binaries.llama-server-cuda.x86_64-unknown-linux-gnu]
+path = ".cuda-unit/x86_64-unknown-linux-gnu"
+manifest = ".cuda-unit/x86_64-unknown-linux-gnu.manifest.json"
+executable = "llama-server"

@@ -1481,3 +1481,199 @@ jobs:
             exit 1
           fi
           echo "command, gradio and streamlit all passed on macOS"
+
+  # Decision 0016 spike: build the llama-server app's installer on all
+  # three OSes and self-test a real streamed completion through the
+  # bridge. The critical measurement is the Vulkan unit's behaviour on a
+  # GPU-less runner: either it starts anyway (CPU fallback inside
+  # llama-server) or it fails fast and the Python side takes the CPU unit.
+  # The webview-self-test JSON carries every attempt + --list-devices.
+  llamacpp-spike:
+    name: llamacpp spike (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      APP_DIR: spikes/i0-llamacpp
+      APP_BIN: i0-llamacpp
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS: consolidated job below (runner starvation rule).
+        include:
+          - os: ubuntu-22.04
+            bundles: deb
+          - os: windows-latest
+            bundles: nsis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.92.0"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Build workspace packages (client + cli dists)
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r build
+      - name: Install spike deps (standalone, not a workspace member)
+        working-directory: ${{ env.APP_DIR }}
+        run: pnpm install --frozen-lockfile
+      - name: Prepare binary units (strip mac-missing targets, merge CUDA)
+        working-directory: ${{ env.APP_DIR }}
+        run: node scripts/prepare-units.mjs
+      - name: Lock python deps
+        working-directory: ${{ env.APP_DIR }}
+        run: uv sync
+      - name: pylair build (staged units, interpreter, installer)
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        run: |
+          t0=$SECONDS
+          pnpm exec pylair build --bundles ${{ matrix.bundles }}
+          echo "BUILD_SECONDS=$((SECONDS - t0))" >> "$GITHUB_ENV"
+      - name: Measurements (unit sizes, installer size, build time)
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        run: |
+          set -e
+          echo "### llamacpp spike — ${{ runner.os }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '| unit | MB on disk |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---:|' >> "$GITHUB_STEP_SUMMARY"
+          for d in src-tauri/resources/binaries/*/; do
+            [ -d "$d" ] || continue
+            echo "| $(basename "$d") | $(du -sm "$d" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "build time: ${BUILD_SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.app' \) \
+            -exec du -h {} + | tee /tmp/installers.txt
+          du -hc $(find src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \)) 2>/dev/null | tail -1 \
+            | awk '{print "| installer total | " $1 " |"}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Self-test installed app (Linux, clean container, xvfb)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          dpkg -x "$DEB" /tmp/approot
+          for i in 1 2 3; do docker pull ubuntu:22.04 && break || sleep 15; done
+          # Clean container: no Python, no GPU, likely no Vulkan loader —
+          # exactly the machine the decision asks about.
+          docker run --rm -e APP_BIN -v /tmp/approot:/r:ro ubuntu:22.04 bash -c '
+            set -eo pipefail; export DEBIAN_FRONTEND=noninteractive
+            sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list
+            for i in 1 2 3; do apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq && break || sleep 10; done
+            # libgomp1: llama.cpp release binaries link OpenMP dynamically —
+            # see docs/decisions/0016-bundled-inference.md (finding).
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -qq libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 ca-certificates xvfb libvulkan1 libgomp1 >/dev/null
+            PYLAIR_SELF_TEST_WEBVIEW=1 timeout 300 xvfb-run -a /r/usr/bin/$APP_BIN 2>&1 | tee /tmp/wst.log
+            grep -q "webview-self-test:" /tmp/wst.log'
+      - name: Self-test installed app (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.APP_DIR }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $i = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $i) { Write-Error 'nsis installer not found'; exit 1 }
+          $inst = Start-Process -FilePath $i.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($inst.ExitCode -ne 0) { Write-Error "nsis install exit $($inst.ExitCode)"; exit 1 }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" `
+                -Recurse -Filter "$env:APP_BIN.exe" -Depth 3 -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+          if (-not $exe) { Write-Error "installed $env:APP_BIN.exe not found"; exit 1 }
+          $env:PYLAIR_SELF_TEST_WEBVIEW = '1'
+          # GUI-subsystem exe: redirect so the verdict lands in the log,
+          # and wait on the process handle for the real exit code.
+          $out = Join-Path $env:TEMP 'i0-st-out.txt'
+          $err = Join-Path $env:TEMP 'i0-st-err.txt'
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $env:TEMP `
+                -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          $done = $p.WaitForExit(300000)
+          Get-Content $out,$err -ErrorAction SilentlyContinue
+          if (-not $done) { $p.Kill(); Write-Error 'self-test timed out'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "self-test exit $($p.ExitCode)"; exit 1 }
+          if (-not (Select-String -Path $out -Pattern 'webview-self-test:' -Quiet)) {
+            Write-Error 'no "webview-self-test:" verdict in the output'; exit 1
+          }
+
+  # macOS: ONE consolidated job (runner starvation rule — see
+  # wrap-acceptance-macos for the same pattern). prepare-units.mjs strips
+  # the Vulkan/CUDA tables since they carry no darwin target.
+  llamacpp-spike-macos:
+    name: llamacpp spike (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      APP_DIR: spikes/i0-llamacpp
+      APP_BIN: i0-llamacpp
+      CARGO_TARGET_DIR: ${{ github.workspace }}/i0-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.92.0"
+      - name: Build workspace packages
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r build
+      - name: Prepare units, lock deps, pylair build
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile
+          node scripts/prepare-units.mjs
+          uv sync
+          t0=$SECONDS
+          CARGO_TARGET_DIR="$CARGO_TARGET_DIR" pnpm exec pylair build --bundles app
+          echo "BUILD_SECONDS=$((SECONDS - t0))" >> "$GITHUB_ENV"
+      - name: Measurements
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        run: |
+          echo "### llamacpp spike - macOS" >> "$GITHUB_STEP_SUMMARY"
+          echo '| unit | MB on disk |' >> "$GITHUB_STEP_SUMMARY"
+          echo '|---|---:|' >> "$GITHUB_STEP_SUMMARY"
+          APP=$(find "$CARGO_TARGET_DIR/release/bundle/macos" -name '*.app' | head -1)
+          for d in "$APP/Contents/Resources/binaries"/*/; do
+            [ -d "$d" ] || continue
+            echo "| $(basename "$d") | $(du -sm "$d" | cut -f1) |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "build time: ${BUILD_SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          du -sh "$APP"
+      - name: Self-test installed app
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          APP=$(find "$CARGO_TARGET_DIR/release/bundle/macos" -name '*.app' | head -1)
+          cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin             PYLAIR_SELF_TEST_WEBVIEW=1             perl -e 'alarm 300; exec @ARGV' "$APP/Contents/MacOS/$APP_BIN"             | tee /tmp/wst.log
+          grep -q "webview-self-test:" /tmp/wst.log
