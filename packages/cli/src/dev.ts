@@ -19,7 +19,7 @@ import { importRoot, loadConfig, tauriCliEntry, type PylairConfig } from "./conf
 import { prepareDevBinaries } from "./build/binaries.js";
 import { emit } from "./codegen.js";
 import { loadManifest } from "./manifest.js";
-import { formatMissing, missingTools, preflightChecks } from "./preflight.js";
+import { formatMissing, missingTools, preflightChecks, realEnv } from "./preflight.js";
 import { ui } from "./ui/index.js";
 import { wrapWarnings } from "./wrapconfig.js";
 import { ensureDevResources, writeRuntimeFile } from "./wrapbuild.js";
@@ -346,7 +346,7 @@ export async function dev(opts: {
   // minutes into `tauri dev`'s Rust compile. `pylair doctor` diagnoses
   // the same checks; --skip-preflight bypasses the gate.
   if (!opts.skipPreflight) {
-    const missing = missingTools(preflightChecks());
+    const missing = missingTools(preflightChecks(realEnv(), appDir));
     if (missing.length) {
       ui.error(
         `pylair dev: missing prerequisites (${missing.length}) - install them, or pass --skip-preflight:`,

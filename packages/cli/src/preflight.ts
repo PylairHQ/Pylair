@@ -17,8 +17,8 @@ import { platform } from "node:os";
 
 /** Run a `--version`-style probe: trimmed output on exit 0, null on
  * failure ("" counts - `pkg-config --exists` prints nothing). */
-export function probe(cmd: string, args: string[]): string | null {
-  const r = spawnSync(cmd, args, { encoding: "utf-8" });
+export function probe(cmd: string, args: string[], cwd?: string): string | null {
+  const r = spawnSync(cmd, args, { encoding: "utf-8", cwd });
   return r.status === 0 ? (r.stdout || r.stderr).trim() : null;
 }
 
@@ -27,7 +27,7 @@ export function probe(cmd: string, args: string[]): string | null {
  * ("" counts: `pkg-config --exists` prints nothing), `null` on failure. */
 export interface NativeEnv {
   platform: NodeJS.Platform;
-  run: (cmd: string, args: string[]) => string | null;
+  run: (cmd: string, args: string[], cwd?: string) => string | null;
   exists: (p: string) => boolean;
   /** Names inside a directory, [] when unreadable. */
   list: (dir: string) => string[];
@@ -139,11 +139,86 @@ export function realEnv(): NativeEnv {
   };
 }
 
+/** The oldest Rust the scaffolded dependency set compiles with. Tauri
+ * 2.13 declares this floor; create-pylair's template test ties the lock,
+ * this constant and the toolchain pin together so a Tauri bump cannot
+ * leave doctor green on a compiler the build then rejects. The toolchain
+ * file pin is the exact patch release; the MSRV is major.minor like the
+ * upstream `rust-version` field. */
+export const MIN_RUST_VERSION = "1.92";
+export const RUST_TOOLCHAIN_PIN = "1.92.0";
+
+const RUST_FIX = `install or select Rust ${MIN_RUST_VERSION} or newer with rustup: https://rustup.rs`;
+
+/** The x.y.z in a `rustc --version` or `cargo --version` first line, or
+ * null when the output is not the shape the real tools print. */
+export function rustToolVersion(output: string, tool: "cargo" | "rustc"): string | null {
+  const m = (tool === "cargo" ? /^cargo\s+(\d+)\.(\d+)\.(\d+)/ : /^rustc\s+(\d+)\.(\d+)\.(\d+)/).exec(output.trim());
+  return m ? `${m[1]}.${m[2]}.${m[3]}` : null;
+}
+
+/** Numeric major.minor.patch comparison. The MSRV may omit patch. */
+function versionAtLeast(version: string, min: string): boolean {
+  const parts = (x: string) => {
+    const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(x.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
+  };
+  const v = parts(version);
+  const floor = parts(min);
+  if (!v || !floor) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (v[i]! !== floor[i]!) return v[i]! > floor[i]!;
+  }
+  return true;
+}
+
+/** The Rust compile toolchain, evaluated in the app directory so rustup
+ * applies that app's rust-toolchain.toml rather than the caller's. Cargo
+ * must execute, but rustc is the compiler the MSRV constrains; its version
+ * is the one this check judges. */
+export function rustToolchain(e: NativeEnv, cwd?: string): { ok: boolean; detail: string; fix?: string } {
+  // A bad --dir must not make a healthy toolchain look missing: only an
+  // existing app dir can be the probe cwd. When it exists, rustup applies
+  // that directory's override exactly as the eventual cargo build will.
+  const probeDir = cwd && e.exists(cwd) ? cwd : undefined;
+  const cargo = e.run("cargo", ["--version"], probeDir);
+  const rustc = e.run("rustc", ["--version"], probeDir);
+  const missing: string[] = [];
+  if (cargo === null) missing.push("cargo");
+  if (rustc === null) missing.push("rustc");
+  if (missing.length) {
+    // rustup proxies are on PATH even when the directory override names a
+    // toolchain that has not been installed; both probes then fail. Say so
+    // instead of claiming cargo itself is absent.
+    const rustup = missing.length === 2 ? e.run("rustup", ["--version"]) : null;
+    if (rustup?.startsWith("rustup"))
+      return {
+        ok: false,
+        detail: "rustup is installed, but the active toolchain for this directory is not installed",
+        fix: "run `rustup toolchain install` in the app directory",
+      };
+    return { ok: false, detail: `${missing.join(" and ")} not found`, fix: RUST_FIX };
+  }
+  const version = rustToolVersion(rustc!, "rustc");
+  if (!version)
+    return {
+      ok: false,
+      detail: `could not parse rustc version from ${JSON.stringify(rustc!.split(/\r?\n/)[0])}`,
+      fix: RUST_FIX,
+    };
+  if (!versionAtLeast(version, MIN_RUST_VERSION))
+    return { ok: false, detail: `rustc ${version} is below the required ${MIN_RUST_VERSION}`, fix: RUST_FIX };
+  const cargoVersion = rustToolVersion(cargo!, "cargo");
+  return { ok: true, detail: `rustc ${version}; cargo ${cargoVersion ?? "present"}` };
+}
+
 /** The fast subset of `pylair doctor`'s checks that gate a Rust build:
- * node (always ok - the CLI runs on it), uv (env sync), cargo (the
- * compile itself) and the platform's native toolchain. Everything is a
- * spawn-or-stat probe; a clean machine answers in well under a second. */
-export function preflightChecks(e: NativeEnv = realEnv()): PreflightItem[] {
+ * node (always ok - the CLI runs on it), uv (env sync), cargo/rustc at
+ * the MSRV (the compile itself) and the platform's native toolchain.
+ * Everything is a spawn-or-stat probe; a clean machine answers in well
+ * under a second. `cwd` is the app dir: rustup resolves rust-toolchain.toml
+ * from the process cwd, so probes for `--dir` must not inherit ours. */
+export function preflightChecks(e: NativeEnv = realEnv(), cwd?: string): PreflightItem[] {
   const items: PreflightItem[] = [{ name: "node", ok: true, detail: process.version }];
   const uv = e.run("uv", ["--version"]);
   items.push({
@@ -152,13 +227,8 @@ export function preflightChecks(e: NativeEnv = realEnv()): PreflightItem[] {
     detail: uv ?? "not found",
     fix: "install uv: https://docs.astral.sh/uv/",
   });
-  const cargo = e.run("cargo", ["--version"]);
-  items.push({
-    name: "rust/cargo",
-    ok: cargo !== null,
-    detail: cargo ?? "not found",
-    fix: "install Rust: https://rustup.rs",
-  });
+  const rust = rustToolchain(e, cwd);
+  items.push({ name: "rust/cargo", ok: rust.ok, detail: rust.detail, fix: rust.fix });
   const tc = nativeToolchain(e);
   items.push({ name: "native toolchain", ok: tc.ok, detail: tc.detail, fix: tc.fix });
   return items;

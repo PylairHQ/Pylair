@@ -20,7 +20,7 @@ import {
   wrapUnavailable,
   type WrapFramework,
 } from "./scaffold.js";
-import { formatMissing, missingTools, preflightChecks, type PreflightItem } from "./preflight.js";
+import { formatMissing, missingTools, preflightChecks, realEnv, type PreflightItem } from "./preflight.js";
 import { detectProcessCaps, type Caps } from "./ui/caps.js";
 import { Ui, paint } from "./ui/index.js";
 import { PromptCancelled, askSelect, askText, interactive, type PromptIo } from "./ui/prompts.js";
@@ -38,8 +38,9 @@ export interface RunIo {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   caps?: Caps;
-  /** Test seam: the preflight items provider (default: live probes). */
-  preflight?: () => PreflightItem[];
+  /** Test seam: the preflight items provider (default: live probes in the
+   * scaffolded app dir, so rustup applies its rust-toolchain.toml). */
+  preflight?: (appDir: string) => PreflightItem[];
 }
 
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
@@ -254,7 +255,8 @@ function scaffold(
   // tool here is a warning, not a failure - the scaffold itself is done.
   // It goes to stderr so the byte-exact stdout finish block stays stable
   // for scripted callers on machines missing tools.
-  const missing = missingTools((io.preflight ?? preflightChecks)());
+  const livePreflight = (appDir: string) => preflightChecks(realEnv(), appDir);
+  const missing = missingTools((io.preflight ?? livePreflight)(dest));
   if (missing.length) {
     u.warn("Missing prerequisites (install before `npx pylair dev`):");
     for (const l of formatMissing(missing)) u.dump(`  ${l}\n`);

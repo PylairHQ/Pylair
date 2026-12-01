@@ -18,9 +18,9 @@ macOS and Linux that work on machines with no Python installed.
 
 `pylair dev` and `pylair build` compile the Rust/Tauri side from source,
 so a fresh machine needs Node 22+, `uv` (it installs the pinned Python
-itself), Rust via rustup, and the platform's native toolchain. Install
-the block for your OS once — `npx pylair doctor` verifies the whole set
-any time, and both `npx create-pylair` and `npx pylair dev` name
+itself), Rust 1.92 or newer via rustup, and the platform's native
+toolchain. Install the block for your OS once — `npx pylair doctor`
+verifies the whole set any time, and both `npx create-pylair` and `npx pylair dev` name
 whatever is missing.
 
 **Windows** (PowerShell):

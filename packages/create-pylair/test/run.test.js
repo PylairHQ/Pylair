@@ -132,6 +132,20 @@ describe("non-interactive behaviour is unchanged", () => {
     assert.equal(p.text(), EXPECTED_BRIDGE);
   });
 
+  test("the post-scaffold preflight is evaluated in the new app dir", async () => {
+    const cwd = tmp();
+    let seen;
+    const p = io({
+      cwd,
+      preflight: (dir) => {
+        seen = dir;
+        return [];
+      },
+    });
+    assert.equal(await run(["my-app"], p), 0);
+    assert.equal(seen, join(cwd, "my-app"));
+  });
+
   test("--into prints only its JSON line: no wordmark, no prompts", async () => {
     const cwd = tmp();
     const p = io({ cwd, tty: true, caps: FANCY }); // even on a TTY --into stays machine-only

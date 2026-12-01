@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { codegenEnv } from "../dist/dev.js";
 import { importRoot } from "../dist/config.js";
-import { formatMissing, missingTools, preflightChecks } from "../dist/preflight.js";
+import { formatMissing, missingTools, preflightChecks, realEnv, rustToolchain } from "../dist/preflight.js";
 
 describe("codegenEnv", () => {
   test("PYTHONPATH is the configured source's import root", () => {
@@ -27,7 +27,11 @@ describe("preflightChecks", () => {
   // same injectable env shape nativeToolchain already takes.
   const env = (over = {}) => ({
     platform: "linux",
-    run: () => "ok 1.0",
+    run: (cmd) => {
+      if (cmd === "cargo") return "cargo 1.92.0 (test)";
+      if (cmd === "rustc") return "rustc 1.92.0 (test)";
+      return "ok 1.0";
+    },
     exists: () => true,
     list: () => [],
     env: {},
@@ -45,7 +49,13 @@ describe("preflightChecks", () => {
 
   test("missing uv and cargo land in missingTools with their fixes", () => {
     const items = preflightChecks(
-      env({ run: (cmd) => (cmd === "uv" || cmd === "cargo" ? null : "ok 1.0") }),
+      env({
+        run: (cmd) => {
+          if (cmd === "uv" || cmd === "cargo") return null;
+          if (cmd === "rustc") return "rustc 1.92.0 (test)";
+          return "ok 1.0";
+        },
+      }),
     );
     const missing = missingTools(items);
     assert.deepEqual(
@@ -54,7 +64,126 @@ describe("preflightChecks", () => {
     );
     const lines = formatMissing(missing);
     assert.match(lines[0], /^uv: not found - install uv: https:\/\/docs\.astral\.sh\/uv\//);
-    assert.match(lines[1], /^rust\/cargo: not found - install Rust: https:\/\/rustup\.rs/);
+    assert.match(lines[1], /^rust\/cargo: cargo not found - install or select Rust 1\.92 or newer with rustup: https:\/\/rustup\.rs/);
+  });
+
+  test("an old rustc fails even when cargo executes", () => {
+    const items = preflightChecks(
+      env({
+        run: (cmd) => {
+          if (cmd === "cargo") return "cargo 1.92.0 (test)";
+          if (cmd === "rustc") return "rustc 1.85.1 (test)";
+          return "ok 1.0";
+        },
+      }),
+    );
+    const rust = items.find((i) => i.name === "rust/cargo");
+    assert.equal(rust.ok, false);
+    assert.match(rust.detail, /rustc 1\.85\.1 is below the required 1\.92/);
+    assert.deepEqual(missingTools(items).map((i) => i.name), ["rust/cargo"]);
+  });
+
+  test("cargo must execute, but rustc decides the version floor", () => {
+    const items = preflightChecks(
+      env({
+        run: (cmd) => {
+          if (cmd === "cargo") return "cargo 1.85.1 (test)";
+          if (cmd === "rustc") return "rustc 1.92.0 (test)";
+          return "ok 1.0";
+        },
+      }),
+    );
+    const rust = items.find((i) => i.name === "rust/cargo");
+    assert.equal(rust.ok, true);
+    assert.equal(rust.detail, "rustc 1.92.0; cargo 1.85.1");
+  });
+
+  test("an uninstalled rustup override is distinguished from missing Rust", () => {
+    const items = preflightChecks(
+      env({
+        run: (cmd) => {
+          if (cmd === "rustup") return "rustup 1.29.3 (test)";
+          if (cmd === "cargo" || cmd === "rustc") return null;
+          return "ok 1.0";
+        },
+      }),
+    );
+    const rust = items.find((i) => i.name === "rust/cargo");
+    assert.equal(rust.ok, false);
+    assert.equal(rust.detail, "rustup is installed, but the active toolchain for this directory is not installed");
+    assert.equal(rust.fix, "run `rustup toolchain install` in the app directory");
+  });
+
+  test("cargo and rustc probes run in the app dir so rustup applies its override", () => {
+    const appDir = join("some", "app");
+    const calls = [];
+    preflightChecks(
+      env({
+        run: (cmd, args, cwd) => {
+          calls.push([cmd, cwd]);
+          if (cmd === "cargo") return "cargo 1.92.0 (test)";
+          if (cmd === "rustc") return "rustc 1.92.0 (test)";
+          return "ok 1.0";
+        },
+      }),
+      appDir,
+    );
+    assert.deepEqual(
+      calls.filter(([cmd]) => cmd === "cargo" || cmd === "rustc"),
+      [
+        ["cargo", appDir],
+        ["rustc", appDir],
+      ],
+    );
+  });
+
+  test("live rustup probes honor the app dir override", async () => {
+    // A deliberately custom (never downloadable) toolchain name makes the
+    // override fail closed without network access. If cwd were wrong, the
+    // host's working rustc would answer instead and this test would go red.
+    // RUSTUP_TOOLCHAIN outranks even a directory file, so neutralise it for
+    // exactly this probe (CI images sometimes set it).
+    const toolchainEnv = process.env.RUSTUP_TOOLCHAIN;
+    delete process.env.RUSTUP_TOOLCHAIN;
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "pylair-rust-override-"));
+    try {
+      const control = rustToolchain(realEnv());
+      assert.equal(control.ok, true, `host rustc probe failed: ${control.detail}`);
+      writeFileSync(join(dir, "rust-toolchain.toml"), '[toolchain]\nchannel = "pylair-definitely-not-installed"\n');
+      const overridden = rustToolchain(realEnv(), dir);
+      assert.equal(overridden.ok, false);
+      assert.match(overridden.detail, /active toolchain.*not installed/);
+      assert.match(overridden.fix, /rustup toolchain install/);
+    } finally {
+      if (toolchainEnv === undefined) delete process.env.RUSTUP_TOOLCHAIN;
+      else process.env.RUSTUP_TOOLCHAIN = toolchainEnv;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a nonexistent app dir is not used as the probe cwd", () => {
+    const calls = [];
+    preflightChecks(
+      env({
+        exists: () => false,
+        run: (cmd, args, cwd) => {
+          calls.push([cmd, cwd]);
+          if (cmd === "cargo") return "cargo 1.92.0 (test)";
+          if (cmd === "rustc") return "rustc 1.92.0 (test)";
+          return "ok 1.0";
+        },
+      }),
+      join("missing", "app"),
+    );
+    assert.deepEqual(
+      calls.filter(([cmd]) => cmd === "cargo" || cmd === "rustc"),
+      [
+        ["cargo", undefined],
+        ["rustc", undefined],
+      ],
+    );
   });
 
   test("a missing native toolchain is reported through the same list", () => {
