@@ -1,0 +1,91 @@
+name: Release draft
+# Tooling sets dispatch_id to correlate this dispatch with the run it
+# produced; the bracketed suffix only renders when the id is present.
+run-name: "Release draft${{ inputs.dispatch_id && format(' [{0}]', inputs.dispatch_id) || '' }}"
+
+# Creates a DRAFT GitHub release for an existing git tag, for the owner
+# to review and publish by hand. This workflow never publishes: the
+# release is created with --draft and nothing here undoes it. Dispatched
+# by the release tooling after the npm publish has tagged the commit.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag for the release (npm-v0.1.0 or npm-v0.1.0-rc.N)"
+        required: true
+      title:
+        description: "Release title (max 100 chars)"
+        required: true
+      notes:
+        description: "Release notes (max 20000 chars)"
+        required: true
+      dispatch_id:
+        description: "Optional correlation id echoed in the run name (set by release tooling, never required)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write # create the draft release - nothing else needs write
+
+jobs:
+  draft:
+    name: Create draft release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      # Inputs reach the shell via env only - never expression syntax
+      # inside run: (script-injection surface).
+      TAG: ${{ inputs.tag }}
+      TITLE: ${{ inputs.title }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          if [[ "$TAG" == *$'\n'* || "$TAG" == *$'\r'* ]] || \
+             [[ ! "$TAG" =~ ^npm-v0\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "invalid tag input: '$TAG' - expected npm-v0.N.N[-rc.N]"
+            exit 1
+          fi
+          if [ "${#TITLE}" -lt 1 ] || [ "${#TITLE}" -gt 100 ]; then
+            echo "title must be 1-100 chars (got ${#TITLE})"
+            exit 1
+          fi
+          if [ "${#NOTES}" -gt 20000 ]; then
+            echo "notes must be at most 20000 chars (got ${#NOTES})"
+            exit 1
+          fi
+
+      - name: Tag must exist as a git tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" --jq .ref > /dev/null 2>&1; then
+            echo "git tag '$TAG' does not exist - the npm publish tags the commit first"
+            exit 1
+          fi
+
+      # The releases listing includes drafts for a token with write
+      # access; matching by tag_name covers both draft and published.
+      - name: Refuse if a release already exists for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          if [ -n "$existing" ]; then
+            echo "a release already exists for '$TAG' (id $existing), draft or not - refusing to create another"
+            exit 1
+          fi
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$TAG" --draft --prerelease --latest=false \
+            --title "$TITLE" --notes "$NOTES" --repo "$GITHUB_REPOSITORY"
+          echo "draft release created for $TAG - owner reviews and publishes it"
