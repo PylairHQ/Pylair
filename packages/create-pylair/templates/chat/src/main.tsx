@@ -15,14 +15,21 @@ async function selfTest() {
   const checks: Record<string, string> = {};
   let ok = true;
   try {
+    const t0 = Date.now();
     const s = await prepare();
-    checks["prepare"] = s.state === "ready" ? "ok" : `state ${s.state}`;
+    const readyMs = Date.now() - t0;
+    checks["prepare"] =
+      s.state === "ready" ? `ok (ready in ${readyMs} ms incl. model download)` : `state ${s.state}`;
     const deltas: string[] = [];
+    let firstTokenMs = -1;
+    const t1 = Date.now();
     for await (const d of sendChat([{ role: "user", content: "Say hello in one word." }])) {
+      if (firstTokenMs < 0) firstTokenMs = Date.now() - t1;
       deltas.push(d);
     }
     const text = deltas.join("");
-    checks["completion"] = text.length > 0 ? "ok" : "no streamed deltas";
+    checks["completion"] =
+      text.length > 0 ? `ok (first token ${firstTokenMs} ms)` : "no streamed deltas";
     const after = await llamaStatus();
     checks["server"] = after.state === "ready" ? `ok (${after.variant})` : `state ${after.state}`;
   } catch (e) {

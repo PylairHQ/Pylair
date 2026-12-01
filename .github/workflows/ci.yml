@@ -1246,12 +1246,22 @@ jobs:
           CHAT_MODEL_SIZE: "88201632"
         run: |
           set -eo pipefail
+          # APP already starts with chat-app-under-test/ (find ran from
+          # the repo root) - prefix the workspace only, never the app
+          # dir twice. Fail with a clear message when the build output
+          # is missing instead of a bare exit 127.
           APP=$(find chat-app-under-test/src-tauri/target/release/bundle/macos -name '*.app' | head -1)
+          BIN="$GITHUB_WORKSPACE/$APP/Contents/MacOS/chat-app-under-test"
+          if [ -z "$APP" ] || [ ! -x "$BIN" ]; then
+            echo "chat app binary missing: expected executable at $BIN" >&2
+            echo "(APP='$APP' - the .app bundle did not build or the layout changed)" >&2
+            exit 1
+          fi
           cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin \
             PYLAIR_SELF_TEST_WEBVIEW=1 \
             CHAT_MODEL_NAME="$CHAT_MODEL_NAME" CHAT_MODEL_URL="$CHAT_MODEL_URL" \
             CHAT_MODEL_SHA256="$CHAT_MODEL_SHA256" CHAT_MODEL_SIZE="$CHAT_MODEL_SIZE" \
-            "$GITHUB_WORKSPACE/chat-app-under-test/$APP/Contents/MacOS/chat-app-under-test" | tee /tmp/wst-chat.log
+            "$BIN" | tee /tmp/wst-chat.log
           grep -q "webview-self-test:" /tmp/wst-chat.log || {
             echo "no webview-self-test verdict in the chat app output" >&2
             exit 1
