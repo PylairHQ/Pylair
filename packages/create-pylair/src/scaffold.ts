@@ -64,7 +64,7 @@ export function chatUnavailable(local: string | undefined): string | undefined {
  * integrations/llamacpp/pyproject.toml). Only reachable through the
  * copyTree seam - the CLI gate keeps users off registry mode until
  * compat.json records the real pin, at which point that pin wins. */
-export const UNPUBLISHED_LLAMACPP_PIN = "0.1.0rc1";
+export const UNPUBLISHED_LLAMACPP_PIN = "0.1.0rc2";
 
 export const WRAP_FRAMEWORKS = ["command", "gradio", "streamlit"] as const;
 export type WrapFramework = (typeof WRAP_FRAMEWORKS)[number];
