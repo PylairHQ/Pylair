@@ -1,12 +1,12 @@
 # Changelog
 
 Pylair versions each registry independently: the crate
-(`tauri-plugin-pylair`), the PyPI packages (`pylair`, `pylair-ollama`) and
+(`tauri-plugin-pylair`), the PyPI packages (`pylair`, `pylair-ollama`, `pylair-llamacpp`) and
 the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
-## Unreleased
+## npm-v0.1.0-rc.41 (unreleased)
 
 ### Added
 
@@ -18,10 +18,45 @@ what the GitHub releases page publishes.
   Ollama, no system prerequisites. Vulkan-to-CPU fallback with recorded
   attempts on Windows/Linux, the Metal-capable build directly on macOS
   arm64, one-restart crash policy, and component readiness through
-  `app.component`. Linux presets point at the `llamacpp-units-b12655`
-  release assets (built by `llamacpp-units.yml`, dispatch only, with
-  bundled libgomp and provenance attestations); CUDA stays opt-in by
-  hand. PyPI publishing is a separate follow-up.
+  `app.component`. First published to PyPI as 0.1.0rc1; this release
+  carries 0.1.0rc2, whose presets drop the vulkan unit on both darwin
+  targets (llama.cpp ships no Vulkan build for macOS) so apps carrying
+  the full preset block can build there. Linux presets point at the
+  `llamacpp-units-b12655` release assets; CUDA stays opt-in by hand.
+- `create-pylair` `chat` template: `npm create pylair my-chat --
+  --template chat` scaffolds a zero-prerequisite local chat app - first
+  run downloads the pinned Qwen2.5-1.5B model with a progress bar, then
+  streams replies from the bundled server with Stop/cancellation, a
+  backend+model status line, and an unhealthy panel with the stderr
+  tail and a Retry. The template embeds the unit presets verbatim from
+  the package (parity-tested) and overrides the model through the
+  documented `CHAT_MODEL_*` env vars. Registry-mode scaffolding is
+  gated: until the compat.json `llamacpp` pin lands in the pins PR,
+  scaffolding requires `--local` and fails closed with a pointer
+  otherwise.
+- `drop = true` per target in `[tool.pylair.binaries]`: the explicit,
+  reviewable record that a binary is intentionally not shipped on a
+  target (the vulkan unit on darwin is the motivating case). A dropped
+  target stages nothing, maps nothing and owes no license notice;
+  without the marker the build still fails closed. See docs/binaries.md.
+- `release-draft.yml`: manual-dispatch workflow that creates a draft
+  GitHub release for an existing `npm-v*` tag (`--prerelease`,
+  `--latest=false`), refusing if any release already exists for the
+  tag. It never publishes; the owner reviews and publishes the draft.
+- `llamacpp-units.yml`: manual-dispatch workflow that builds the linux
+  llama-server units (bundled libgomp, `$ORIGIN` rpaths) reproducibly
+  inside the pinned ubuntu image, verifies their hashes against the
+  shipped presets, and publishes them to the `llamacpp-units-b12655`
+  release with provenance attestations.
+
+### Fixed
+
+- `sbom.yml` release-asset uploads now target `uploads.github.com` with
+  the full URL - a relative `gh api` path resolves against
+  `api.github.com`, where the upload endpoint does not exist. The
+  release is resolved by listing and matching `tag_name` (which covers
+  drafts) instead of relying on draft visibility through `gh release`
+  commands.
 
 ## npm-v0.1.0-rc.40 (2026-11-30)
 

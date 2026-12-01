@@ -1,6 +1,6 @@
 [project]
 name = "pylair-llamacpp"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 description = "Bundled local inference for Pylair apps: llama-server binary units, pinned GGUF model, streaming through the bridge (decision 0016)"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
