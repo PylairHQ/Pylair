@@ -93,9 +93,11 @@ cover the bundled CPython.
    tree is" section. `scripts/check-orientation-docs.mjs` enforces the
    README pins, the HANDOFF header version and the AGENTS workflow table
    in the always-on Action pins job.
-6. Pack-mode acceptance CI green on that commit.
-7. npm trio under `--tag next`.
-8. Registry acceptance with `source=registry`. Its `learn examples
+6. Dispatch `release-draft.yml` for the release tag; the owner reviews
+   and publishes the draft.
+7. Pack-mode acceptance CI green on that commit.
+8. npm trio under `--tag next`.
+9. Registry acceptance with `source=registry`. Its `learn examples
    install (registry)` job runs a plain `npm ci` from each
    `examples/learn` step's committed lockfile against the live registry
    and typechecks; the post-publish proof that readers can install

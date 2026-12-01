@@ -7,18 +7,22 @@ run-name: "Publish to PyPI${{ inputs.dispatch_id && format(' [{0}]', inputs.disp
 # publishing through a protected environment.
 #
 # One-time setup (repo Settings → Environments, then pypi.org):
-#   - create environments `pypi` and `pypi-ollama` (add required-reviewers
-#     rules for extra safety)
+#   - create environments `pypi`, `pypi-ollama` and `pypi-llamacpp` (add
+#     required-reviewers rules for extra safety)
 #   - on pypi.org → Account → Publishing, add a trusted publisher per
 #     package: owner PylairHQ, repo Pylair, workflow release.yml,
 #     environment pypi (for `pylair`) / pypi-ollama (for `pylair-ollama`)
+#     / pypi-llamacpp (for `pylair-llamacpp`)
+#   - `pylair-llamacpp` does not exist on PyPI yet: its publisher must be
+#     added as a PENDING trusted publisher on the project registration
+#     page, and the first upload creates the project.
 on:
   workflow_dispatch:
     inputs:
       package:
         description: "Which package to publish"
         type: choice
-        options: [pylair, pylair-ollama, both]
+        options: [pylair, pylair-ollama, pylair-llamacpp, all]
         required: true
       version:
         description: "Version to publish (e.g. 0.1.0 or 0.1.0rc1)"
@@ -40,9 +44,9 @@ jobs:
   publish-pylair:
     # The selector applies to dry runs too: a pylair-only dry run would
     # otherwise also run publish-ollama, whose pyproject the single
-    # version input can never match. `both` still builds both, each
-    # checked against the same version input.
-    if: ${{ inputs.package == 'pylair' || inputs.package == 'both' }}
+    # version input can never match. `all` still builds every package,
+    # each checked against the same version input.
+    if: ${{ inputs.package == 'pylair' || inputs.package == 'all' }}
     environment: pypi
     runs-on: ubuntu-22.04
     permissions:
@@ -108,7 +112,7 @@ jobs:
           git push origin "pylair-v$VERSION"
 
   publish-ollama:
-    if: ${{ inputs.package == 'pylair-ollama' || inputs.package == 'both' }}
+    if: ${{ inputs.package == 'pylair-ollama' || inputs.package == 'all' }}
     environment: pypi-ollama
     runs-on: ubuntu-22.04
     permissions:
@@ -166,3 +170,63 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "pylair-ollama-v$VERSION" -m "pylair-ollama $VERSION"
           git push origin "pylair-ollama-v$VERSION"
+
+  publish-llamacpp:
+    if: ${{ inputs.package == 'pylair-llamacpp' || inputs.package == 'all' }}
+    environment: pypi-llamacpp
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write # OIDC trusted publishing
+    steps:
+      # Same env-only input rule as the pylair job - validate before use.
+      - name: Validate the version input
+        env:
+          VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          # Whole-string bash regex - grep -x-style anchoring - plus an
+          # explicit newline/CR rejection (=~ $ can sit before a trailing
+          # newline under REG_NEWLINE).
+          if [[ "$VERSION" == *$'\n'* || "$VERSION" == *$'\r'* ]] || \
+             [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "invalid version input: '$VERSION' - expected N.N.N[-suffix]"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Check version matches pyproject.toml
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          repo_ver=$(grep '^version = ' integrations/llamacpp/pyproject.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          [ "$repo_ver" = "$VERSION" ] || {
+            echo "input '$VERSION' != pyproject.toml '$repo_ver' - bump the version in a normal commit first"
+            exit 1
+          }
+
+      - name: Build wheel + sdist
+        run: cd integrations/llamacpp && uv build
+
+      - name: Check the distribution
+        run: uvx twine check integrations/llamacpp/dist/*
+
+      - name: Publish to PyPI
+        if: ${{ !inputs.dry_run }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: integrations/llamacpp/dist
+          # A rerun after a partial publish must be idempotent.
+          skip-existing: true
+
+      - name: Tag the release
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "pylair-llamacpp-v$VERSION" -m "pylair-llamacpp $VERSION"
+          git push origin "pylair-llamacpp-v$VERSION"

@@ -51,10 +51,24 @@ jobs:
           ref: ${{ inputs.tag }}
 
       # Fail fast if the release isn't there — no half-uploaded runs.
-      - name: Release must already exist
+      # Resolve by listing releases and matching tag_name: the listing
+      # includes drafts for a token with write access, so this covers the
+      # not-yet-published draft release-draft.yml creates. `gh release
+      # view`/`upload` also resolve drafts in current gh (parallel
+      # published+draft lookup in pkg/cmd/release/shared/fetch.go), but
+      # GITHUB_TOKEN draft visibility has regressed before (cli/cli#3037,
+      # cli/cli#5252), so the upload below goes through the resolved id.
+      - name: Release must already exist (draft or published)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+        shell: bash
+        run: |
+          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          if [ -z "$rel_id" ]; then
+            echo "no release (draft or published) for tag '$TAG'"
+            exit 1
+          fi
+          echo "REL_ID=$rel_id" >> "$GITHUB_ENV"
 
       # Same pin as every other workflow — SBOM generation compiles
       # crate metadata and should see the same rustc.
@@ -88,7 +102,30 @@ jobs:
           uvx --from cyclonedx-bom==8.0.1 cyclonedx-py requirements /tmp/pylair-prod.txt -o sbom/pylair.cdx.json
           uvx --from cyclonedx-bom==8.0.1 cyclonedx-py requirements /tmp/ollama-prod.txt -o sbom/pylair-ollama.cdx.json
 
+      # Upload via the resolved release id, deleting same-named assets
+      # first (rerun-safe, matching --clobber semantics). Works for draft
+      # and published releases alike - no dependence on gh's by-tag
+      # lookup seeing drafts. The upload POST must target
+      # uploads.github.com (GitHub REST docs, "Upload a release asset"):
+      # gh api only redirects to the uploads host when given the full
+      # URL - a relative path posts to api.github.com and 404s.
       - name: Upload assets to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" sbom/*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"
+        shell: bash
+        run: |
+          for f in sbom/*.cdx.json; do
+            name=$(basename "$f")
+            # cdx.json names are [A-Za-z0-9._-] only, so no URL-encoding
+            # is needed in the query string - assert it rather than
+            # encode, so an unexpected character fails loudly.
+            if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "unexpected characters in asset name '$name' - refusing to upload unencoded"
+              exit 1
+            fi
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?per_page=100" --jq ".[] | select(.name == \"$name\") | .id" | head -1)
+            if [ -n "$existing" ]; then
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing" > /dev/null
+            fi
+            gh api "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?name=$name" -X POST -H "Content-Type: application/octet-stream" --input "$f" --jq .name
+          done

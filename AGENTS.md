@@ -48,7 +48,8 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `m0-spike.yml` | Re-runs the M0 packaging spike weekly and on demand as evidence, not a merge gate. |
 | `t0-torch-spike.yml` | Builds the T0 torch spike installer and runs the bridge embed self-test on all three OSes; weekly and on demand. |
 | `publish-crates.yml` | Publishes `tauri-plugin-pylair` to crates.io by manual dispatch with OIDC trusted publishing. |
-| `release.yml` | Publishes `pylair` or `pylair-ollama` to PyPI by manual dispatch with OIDC trusted publishing. |
+| `release.yml` | Publishes `pylair`, `pylair-ollama` or `pylair-llamacpp` to PyPI by manual dispatch with OIDC trusted publishing. |
+| `release-draft.yml` | Creates a draft GitHub release for an existing npm-v* git tag by manual dispatch; never publishes - the owner reviews and publishes the draft. |
 | `publish-npm.yml` | Publishes the npm trio by manual dispatch under the `next` dist-tag with OIDC trusted publishing. |
 | `sbom.yml` | Generates CycloneDX SBOMs and attaches them to an existing GitHub release by manual dispatch. |
 
