@@ -76,6 +76,17 @@ async def _stop():
 
 
 @pytest.fixture(autouse=True)
+def linux_chain(monkeypatch):
+    """Force the win/linux vulkan->cpu candidate chain regardless of the
+    host OS: on darwin _candidates returns a single unit, so the fallback
+    behaviour under test only exists when the chain is injected."""
+    real = _client._candidates
+    monkeypatch.setattr(
+        _client, "_candidates", lambda pref, **kw: real(pref, platform_="linux")
+    )
+
+
+@pytest.fixture(autouse=True)
 def cleanup(units):
     yield
     run(_stop())
