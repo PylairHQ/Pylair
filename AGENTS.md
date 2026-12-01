@@ -29,6 +29,7 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `examples/reference-app` | the M6 acceptance app — **not** a workspace member (own lockfile, simulates a real standalone install) |
 | `docs/` | protocol-v1, cancellation, codegen, build, security, wrap-mode brief, `decisions/` records, `ideas.md`, `maintainers/` (PROJECT_BRIEF, HANDOFF) |
 | `integrations/ollama` | optional `pylair-ollama` package (never a core dependency) |
+| `integrations/llamacpp` | optional `pylair-llamacpp` package - bundled llama.cpp inference (decision 0016), never a core dependency |
 | `scripts/` | `dogfood-windows.ps1` — lifecycle containment dogfood |
 | `spikes/` | throwaway spike evidence; see `spikes/README.md` |
 | `.github/workflows/` | CI and release automation; see [Workflows](#workflows) |
@@ -42,7 +43,8 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `acceptance-update.yml` | Builds signed updater variants and proves install, update and rollback on all three OSes when updater-owned paths change; also manual. |
 | `audit.yml` | Runs cargo, pnpm and pip dependency audits weekly and on demand; never a PR gate. |
 | `bench.yml` | Runs the three-layer latency bench on all three OSes; manual only. |
-| `i0-llamacpp-spike.yml` | Builds the I0 llama.cpp spike installer and runs the webview self-test on all three OSes; weekly and on demand. |
+| `i0-llamacpp-spike.yml` | Builds the I0 llama.cpp spike installer and runs the webview self-test on all three OSes, plus the `pylair-llamacpp` real-binary test; weekly and on demand. |
+| `llamacpp-units.yml` | Builds the sha256-pinned linux llama-server units (bundled libgomp, `$ORIGIN` rpaths) and publishes them to the `llamacpp-units-b12655` release with provenance attestations; manual dispatch only. |
 | `m0-spike.yml` | Re-runs the M0 packaging spike weekly and on demand as evidence, not a merge gate. |
 | `t0-torch-spike.yml` | Builds the T0 torch spike installer and runs the bridge embed self-test on all three OSes; weekly and on demand. |
 | `publish-crates.yml` | Publishes `tauri-plugin-pylair` to crates.io by manual dispatch with OIDC trusted publishing. |
@@ -106,7 +108,7 @@ On Linux, Tauri needs system deps first:
 `sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
 
 **Python — run inside each package dir (`python/pylair`,
-`integrations/ollama`):**
+`integrations/ollama`, `integrations/llamacpp`):**
 
 ```sh
 uv sync --frozen

@@ -32,6 +32,11 @@ export function needsCode(files) {
   return files.length === 0 || files.some((f) => !isDocsPath(f));
 }
 
+/** `true` when the change touches the pylair-llamacpp integration package. */
+export function needsLlamacpp(files) {
+  return files.some((f) => f.replace(/\\/g, "/").startsWith("integrations/llamacpp/"));
+}
+
 const ZERO = /^0+$/;
 
 /** The git revision range for this event, or undefined when there is none
@@ -57,11 +62,13 @@ function changedFiles(range) {
 function main() {
   const range = diffRange(process.env);
   let code = true;
+  let llamacpp = true;
   let why = `no trusted diff range for event ${process.env.EVENT ?? "?"}: running everything`;
   if (range) {
     try {
       const files = changedFiles(range);
       code = needsCode(files);
+      llamacpp = needsLlamacpp(files);
       why = `${files.length} changed file(s) in ${range}: ${code ? "code changed" : "docs only"}`;
       if (!code) console.log(files.map((f) => `  ${f}`).join("\n"));
     } catch (e) {
@@ -69,8 +76,9 @@ function main() {
     }
   }
   console.log(`changes: ${why}`);
-  console.log(`code=${code}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `code=${code}\n`);
+  console.log(`code=${code} llamacpp=${llamacpp}`);
+  if (process.env.GITHUB_OUTPUT)
+    appendFileSync(process.env.GITHUB_OUTPUT, `code=${code}\nllamacpp=${llamacpp}\n`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
