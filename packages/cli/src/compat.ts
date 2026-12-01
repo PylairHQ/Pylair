@@ -6,7 +6,7 @@
  * exactly this file.
  *
  * Version numbers move independently across the three ecosystems (npm
- * 0.1.0-rc.40 pairs with crate 0.1.0-rc.31 and pylair 0.1.0rc23) - that
+ * 0.1.0-rc.41 pairs with crate 0.1.0-rc.31 and pylair 0.1.0rc23) - that
  * is expected, not skew. */
 
 import data from "./compat.json" with { type: "json" };
@@ -19,8 +19,10 @@ export interface CompatRelease {
   /** pylair on PyPI. */
   pylair: string;
   /** pylair-llamacpp on PyPI - optional: absent on releases that
-   * predate the package. Its presence on the current entry is what
-   * opens registry-mode scaffolding of the chat template. */
+   * predate the package. Its presence on the selected entry both opens
+   * registry-mode scaffolding of the chat template and supplies the
+   * pylair-llamacpp pin the scaffolded app gets. First carried by
+   * npm 0.1.0-rc.41. */
   llamacpp?: string;
   date: string;
   /** Manual steps a user upgrading through this release must apply. */

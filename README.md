@@ -62,8 +62,7 @@ npx pylair dev
 ```
 
 For a zero-prerequisite local chat app (bundled llama.cpp inference, no
-Ollama): `npx create-pylair my-chat --template chat` - from source
-(`--local`) until `pylair-llamacpp` is on PyPI.
+Ollama): `npx create-pylair my-chat --template chat`
 
 The first `pylair dev` compiles the Rust/Tauri side from source, so
 expect a few minutes before the window appears; later runs reuse the
@@ -155,7 +154,7 @@ pull your dependencies into unstable versions and break for reasons
 unrelated to this project. Exact pins avoid that.
 
 Each package versions independently across registries: the numbers
-won't match (`pylair` at `0.1.0rc23`, npm packages at `0.1.0-rc.40`, the
+won't match (`pylair` at `0.1.0rc23`, npm packages at `0.1.0-rc.41`, the
 crate at `0.1.0-rc.31`). Check each registry for its latest RC.
 
 ## Debugging

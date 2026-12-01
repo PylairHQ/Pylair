@@ -1,6 +1,14 @@
 {
-  "current": "0.1.0-rc.40",
+  "current": "0.1.0-rc.41",
   "releases": [
+    {
+      "npm": "0.1.0-rc.41",
+      "crate": "0.1.0-rc.31",
+      "pylair": "0.1.0rc23",
+      "llamacpp": "0.1.0rc2",
+      "date": "2026-12-01",
+      "notes": []
+    },
     {
       "npm": "0.1.0-rc.40",
       "crate": "0.1.0-rc.31",

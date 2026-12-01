@@ -51,11 +51,27 @@ function hashTree(root) {
   return map;
 }
 
-test("chat without --local fails closed until pylair-llamacpp is published", () => {
-  const res = scaffold(["c-app", "--template", "chat"], tmp());
-  assert.equal(res.status, 1);
-  assert.match(res.stderr, /pylair-llamacpp/);
-  assert.match(res.stderr, /--local/);
+test("registry-mode chat scaffold pins pylair-llamacpp from the compat entry", () => {
+  const cwd = tmp();
+  const res = scaffold(["my-chat", "--template", "chat"], cwd);
+  assert.equal(res.status, 0, res.stderr);
+  const py = readFileSync(join(cwd, "my-chat", "pyproject.toml"), "utf8");
+  // The rc.41 compat entry is the first to carry the llamacpp field, so
+  // the gate is open and the pin is the published version it records.
+  assert.match(py, /pylair-llamacpp==0\.1\.0rc2/);
+});
+
+test("chatUnavailable still refuses any compat entry without the field", async () => {
+  const { chatUnavailable } = await import(scaffoldJs);
+  // A release entry predating the package (no llamacpp field) keeps the
+  // clear refusal pointing at --local...
+  const why = chatUnavailable(undefined, {});
+  assert.match(why, /pylair-llamacpp/);
+  assert.match(why, /--local/);
+  // ...the current entry carries the field, so the gate is open...
+  assert.equal(chatUnavailable(undefined), undefined);
+  // ...and --local always passes regardless.
+  assert.equal(chatUnavailable("/some/checkout", {}), undefined);
 });
 
 test("chat with --local scaffolds and wires both python deps as file paths", () => {
@@ -96,15 +112,6 @@ test("the template ships the license file its presets reference", () => {
     "utf8",
   );
   assert.equal(tmpl, pkg, "licenses/llama.cpp.txt drifted from the package copy");
-});
-
-test("the pre-publish pin fallback matches the package version", async () => {
-  const { UNPUBLISHED_LLAMACPP_PIN } = await import(scaffoldJs);
-  const pyproject = readFileSync(join(REPO, "integrations/llamacpp/pyproject.toml"), "utf8");
-  const version = pyproject.match(/^version = "([^"]+)"$/m)[1];
-  // PEP 440 normalizes 0.1.0-rc.1 to 0.1.0rc1 - the pin uses the normalized form.
-  const normalized = version.replace(/-rc\./, "rc").replace(/-/g, "");
-  assert.equal(UNPUBLISHED_LLAMACPP_PIN, normalized);
 });
 
 test("chat scaffold output is byte-identical to the golden", async () => {
