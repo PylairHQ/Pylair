@@ -149,13 +149,17 @@ describe("preflightChecks", () => {
     const { tmpdir } = await import("node:os");
     const dir = mkdtempSync(join(tmpdir(), "pylair-rust-override-"));
     try {
-      const control = rustToolchain(realEnv());
-      assert.equal(control.ok, true, `host rustc probe failed: ${control.detail}`);
+      // Control in the empty temp dir, not no-cwd: no-cwd inherits this
+      // repository's own pin, which JS-only CI jobs need not have installed.
+      // The host default may itself be older than the floor; what matters is
+      // that adding the impossible override changes the effective probe.
+      const control = rustToolchain(realEnv(), dir);
       writeFileSync(join(dir, "rust-toolchain.toml"), '[toolchain]\nchannel = "pylair-definitely-not-installed"\n');
       const overridden = rustToolchain(realEnv(), dir);
       assert.equal(overridden.ok, false);
       assert.match(overridden.detail, /active toolchain.*not installed/);
       assert.match(overridden.fix, /rustup toolchain install/);
+      assert.notEqual(overridden.detail, control.detail, "the directory override did not change the rustup probe");
     } finally {
       if (toolchainEnv === undefined) delete process.env.RUSTUP_TOOLCHAIN;
       else process.env.RUSTUP_TOOLCHAIN = toolchainEnv;
