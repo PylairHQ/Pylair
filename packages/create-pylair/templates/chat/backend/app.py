@@ -13,9 +13,26 @@ the installed app at a tiny model - the same knob a user has.
 
 import os
 from collections.abc import AsyncIterator
+from typing import TypedDict
 
 from pylair import expose
 from pylair_llamacpp import LlamaConfig, Message, ModelSpec, chat, start, status, stop
+
+
+class ServerInfo(TypedDict):
+    """What the status line and error panel render. TypedDict so codegen
+    emits the exact interface instead of Record<string, unknown>."""
+
+    state: str
+    variant: str | None
+    model: str
+    error: str | None
+    stderr_tail: list[str]
+
+
+class ChatMessage(TypedDict):
+    role: str
+    content: str
 
 
 def _config() -> LlamaConfig | None:
@@ -39,7 +56,7 @@ def _config() -> LlamaConfig | None:
 
 
 @expose
-async def prepare() -> dict:
+async def prepare() -> ServerInfo:
     """Start the server now (downloading the model on first run) instead
     of lazily on the first message. Progress surfaces through the model's
     readiness component, which the UI renders as the download bar."""
@@ -48,7 +65,7 @@ async def prepare() -> dict:
 
 
 @expose
-async def llama_status() -> dict:
+async def llama_status() -> ServerInfo:
     """Server state for the status line and the unhealthy error panel."""
     s = await status()
     return {
@@ -61,7 +78,7 @@ async def llama_status() -> dict:
 
 
 @expose
-async def send_chat(messages: list[dict[str, str]]) -> AsyncIterator[str]:
+async def send_chat(messages: list[ChatMessage]) -> AsyncIterator[str]:
     """Stream the assistant reply for the conversation so far, one delta
     at a time. Cancelling the bridge call stops generation."""
     if (await status()).state == "stopped":

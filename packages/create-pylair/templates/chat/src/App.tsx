@@ -1,19 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { health, isCancelled } from "@pylair/client";
-import { llama_status, prepare, send_chat, stop_server } from "./api.generated";
+import { llamaStatus, prepare, sendChat, stopServer } from "./api.generated";
 
 interface Msg {
   role: "user" | "assistant";
   content: string;
 }
 
-interface ServerInfo {
-  state: string;
-  variant: string | null;
-  model: string;
-  error: string | null;
-  stderr_tail: string[];
-}
+type ServerInfo = Awaited<ReturnType<typeof llamaStatus>>;
 
 const VARIANT_LABEL: Record<string, string> = {
   metal: "Metal",
@@ -59,14 +53,14 @@ export default function App() {
         // the bar falls back to indeterminate.
       }
       try {
-        const s = (await llama_status()) as ServerInfo;
+        const s = await llamaStatus();
         if (!dead) setServer(s);
       } catch {
         // runtime restarting; the next tick retries
       }
     };
     prepare()
-      .then((s) => !dead && setServer(s as ServerInfo))
+      .then((s) => !dead && setServer(s))
       .catch((e) => !dead && setSendError(String(e instanceof Error ? e.message : e)));
     const id = setInterval(() => void tick(), 500);
     void tick();
@@ -92,7 +86,7 @@ export default function App() {
     cancel.current = ctrl;
     const wire = history.map((m) => ({ role: m.role, content: m.content }));
     try {
-      for await (const delta of send_chat(wire, { signal: ctrl.signal })) {
+      for await (const delta of sendChat(wire, { signal: ctrl.signal })) {
         setMessages((ms) => {
           const copy = [...ms];
           copy[copy.length - 1] = {
@@ -112,9 +106,9 @@ export default function App() {
 
   const retry = async () => {
     setSendError("");
-    await stop_server();
+    await stopServer();
     try {
-      setServer((await prepare()) as ServerInfo);
+      setServer(await prepare());
     } catch (e) {
       setSendError(e instanceof Error ? e.message : String(e));
     }

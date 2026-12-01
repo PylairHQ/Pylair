@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
-import { llama_status, prepare, send_chat } from "./api.generated";
+import { llamaStatus, prepare, sendChat } from "./api.generated";
 
 createRoot(document.getElementById("root")!).render(<App />);
 
@@ -18,12 +18,12 @@ async function selfTest() {
     const s = await prepare();
     checks["prepare"] = s.state === "ready" ? "ok" : `state ${s.state}`;
     const deltas: string[] = [];
-    for await (const d of send_chat([{ role: "user", content: "Say hello in one word." }])) {
+    for await (const d of sendChat([{ role: "user", content: "Say hello in one word." }])) {
       deltas.push(d);
     }
     const text = deltas.join("");
     checks["completion"] = text.length > 0 ? "ok" : "no streamed deltas";
-    const after = await llama_status();
+    const after = await llamaStatus();
     checks["server"] = after.state === "ready" ? `ok (${after.variant})` : `state ${after.state}`;
   } catch (e) {
     checks["error"] = e instanceof Error ? e.message : String(e);
