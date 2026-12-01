@@ -11,9 +11,10 @@
 # no GPU is present - measured in decision 0016). Linux entries point at
 # the PylairHQ/Pylair llamacpp-units-b12655 release assets, which bundle
 # libgomp.so.1 with $ORIGIN rpaths; the declared license therefore lists
-# libgomp's GPL-3.0-with-GCC-runtime-exception beside MIT (the exception
-# keeps your app unaffected - the build's copyleft warning is expected).
-# The same license is declared on non-linux targets for symmetry.
+# libgomp's GPL-3.0-or-later WITH GCC-exception-3.1 beside MIT. The GCC
+# Runtime Library Exception means using the runtime as shipped imposes
+# no source-offer obligation on your app. The same license is declared
+# on non-linux targets for symmetry.
 # CUDA ships in no preset: to opt in, add a llama-server-cuda unit by
 # hand (see integrations/llamacpp/README.md).
 [tool.pylair.binaries.llama-server]

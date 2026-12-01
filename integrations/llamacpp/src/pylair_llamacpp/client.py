@@ -91,6 +91,9 @@ class LlamaConfig:
     context_size: int = 4096
     threads: int = 0  # 0 = server default
     embeddings: bool = False
+    # llama-server needs ~30 s on macOS for its first Metal-less cold
+    # start; the default keeps generous headroom (decision 0016 measured
+    # 25-38 s).
     health_timeout_s: float = 60.0
     server_args: tuple[str, ...] = ()  # extra argv appended verbatim
 
@@ -301,6 +304,7 @@ class _Manager:
         """Crash policy (0016): one restart after a short backoff, then
         unhealthy with the stderr tail. Never a restart loop."""
         rc = await srv.wait()
+        srv.cleanup_keydir()  # dead process - the key file is no longer needed
         if self._stopping or self.state != "ready" or self.server is not srv:
             return
         self.attempts.append(
@@ -401,11 +405,13 @@ _M = _Manager()
 
 def _stop_at_exit() -> None:
     srv = _M.server
-    if srv is not None and srv.p is not None and srv.p.returncode is None:
-        try:
-            srv.p.terminate()
-        except Exception:  # noqa: BLE001, S110
-            pass
+    if srv is not None:
+        if srv.p is not None and srv.p.returncode is None:
+            try:
+                srv.p.terminate()
+            except Exception:  # noqa: BLE001, S110
+                pass
+        srv.cleanup_keydir()
 
 
 atexit.register(_stop_at_exit)

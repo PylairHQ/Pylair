@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            gh release create "$TAG" --latest=false --repo "$GITHUB_REPOSITORY" \
               --title "llama.cpp b12655 linux units" \
               --notes "linux llama-server units for pylair-llamacpp: upstream b12655 plus bundled libgomp.so.1 (GPL-3.0+ with GCC Runtime Library Exception 3.1), \$ORIGIN rpaths. Built reproducibly by llamacpp-units.yml."
 

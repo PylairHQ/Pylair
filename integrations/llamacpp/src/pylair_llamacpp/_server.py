@@ -1,5 +1,9 @@
 """One llama-server child process: loopback only, per-launch key, drained stderr.
 
+The API key never travels on the command line - argv is world-readable
+(/proc/<pid>/cmdline on Linux, ps on macOS). It is written to a 0600
+file inside a private 0700 temp dir and passed as --api-key-file.
+
 Process plumbing only - variant selection and the crash policy live in
 client.py. The spawn goes through pylair.proc (decision 0014 sec. 4): the
 tree dies on task cancellation and on runtime exit via supervisor
@@ -9,9 +13,12 @@ containment, plus the atexit terminate registered in client.py.
 import asyncio
 import contextlib
 import json
+import os
 import secrets
+import shutil
 import socket
 import sys
+import tempfile
 import time
 from collections import deque
 from collections.abc import AsyncIterator
@@ -23,9 +30,6 @@ from pylair import proc
 
 if TYPE_CHECKING:
     from .client import LlamaConfig
-
-# llama-server needs ~30 s on macOS for its first Metal-less cold start;
-# the default keeps generous headroom (decision 0016 measured 25-38 s).
 
 
 def _free_port() -> int:
@@ -50,6 +54,27 @@ class Server:
         self.stderr_tail: deque[str] = deque(maxlen=80)
         self.started_ms: float | None = None
         self._drain: asyncio.Task | None = None
+        self._keydir: Path | None = None
+        self.keyfile = self._write_keyfile()
+
+    def _write_keyfile(self) -> Path:
+        """0600 key file inside a private 0700 temp dir - POSIX modes are
+        enforced explicitly; on Windows the user's temp dir already has a
+        per-user ACL, which is sufficient."""
+        d = Path(tempfile.mkdtemp(prefix="pylair-llama-"))
+        if os.name == "posix":
+            os.chmod(d, 0o700)
+        keyfile = d / "api-key"
+        fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(self.api_key + "\n")
+        self._keydir = d
+        return keyfile
+
+    def cleanup_keydir(self) -> None:
+        if self._keydir is not None:
+            shutil.rmtree(self._keydir, ignore_errors=True)
+            self._keydir = None
 
     def argv(self, model: Path) -> list[str]:
         cfg = self.config
@@ -58,8 +83,8 @@ class Server:
             "127.0.0.1",
             "--port",
             str(self.port),
-            "--api-key",
-            self.api_key,
+            "--api-key-file",
+            str(self.keyfile),
             "--model",
             str(model),
             "--ctx-size",
@@ -143,6 +168,7 @@ class Server:
                     self.p.kill()
                 except Exception:  # noqa: BLE001, S110
                     pass
+        self.cleanup_keydir()
 
     def tail(self, n: int = 10) -> list[str]:
         return list(self.stderr_tail)[-n:]

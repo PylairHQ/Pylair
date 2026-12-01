@@ -76,8 +76,11 @@ CPU internally - silent degradation, no fast-fail needed.
 
 - **Loopback bind**: `--host 127.0.0.1` always; the server is never
   reachable off-machine.
-- **Per-session API key**: a random 128-bit `--api-key` per launch;
-  other local processes cannot drive the server without it.
+- **Per-session API key**: a random 128-bit key per launch; other
+  local processes cannot drive the server without it. The key travels
+  by file (`--api-key-file`, a 0600 file in a private 0700 temp dir,
+  deleted on stop), never on the command line - argv is world-readable
+  (`/proc/<pid>/cmdline` on Linux, `ps` on macOS).
 - **Random port, no reuse**: a fresh free port per launch; no fixed
   port, no `--reuse-port`.
 - **Process lifecycle**: spawned through `pylair.proc` (0014 §4): the

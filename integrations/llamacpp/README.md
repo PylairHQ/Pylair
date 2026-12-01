@@ -27,9 +27,9 @@ The presets pin llama.cpp b12655: `llama-server` (CPU on win/linux,
 Metal on macOS arm64, CPU on macOS x64) and `llama-server-vulkan`
 (win/linux). Linux units come from the `llamacpp-units-b12655` release
 assets, which bundle `libgomp.so.1` with `$ORIGIN` rpaths - the declared
-license lists GPL-3.0-with-GCC-exception-3.1 beside MIT, so `pylair
-build` prints the expected copyleft warning; the GCC runtime exception
-keeps your app unaffected. Every entry is sha256-pinned and any entry
+license lists `GPL-3.0-or-later WITH GCC-exception-3.1` beside MIT -
+the GCC Runtime Library Exception means using the runtime as shipped
+imposes no source-offer obligation on your app. Every entry is sha256-pinned and any entry
 may be edited or overridden in the app's own pyproject.
 
 ## Usage
@@ -83,9 +83,11 @@ bridge call closes the HTTP stream and stops generation.
 ## How it works
 
 - `llama-server` spawns via `pylair.proc`: `--host 127.0.0.1`, a fresh
-  free port and a random per-launch `--api-key` (128-bit) keep the
-  server unreachable and undrivable by other local processes. stderr is
-  drained into a bounded tail.
+  free port and a random per-launch API key (128-bit) keep the server
+  unreachable and undrivable by other local processes. The key travels
+  by file (`--api-key-file`, a 0600 file in a private 0700 temp dir
+  deleted on stop), never on the command line - argv is world-readable.
+  stderr is drained into a bounded tail.
 - Readiness waits on `/health` and reports through the `llama-server`
   component (`loading`/`ready`/`failed`).
 - Variant order on Windows/Linux: Vulkan first (probe via

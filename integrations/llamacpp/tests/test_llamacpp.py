@@ -245,6 +245,29 @@ def test_all_variants_fail_is_unhealthy(model_file, monkeypatch):
     run(go())
 
 
+def test_api_key_travels_by_file_never_argv(model_file):
+    async def go():
+        await lc.start(cfg(model_file, variant="cpu"))
+        srv = _client._M.server
+        argv = srv.argv(model_file)
+        assert "--api-key-file" in argv
+        assert srv.api_key not in argv
+        assert srv.api_key not in " ".join(argv)
+        assert srv.keyfile.read_text().strip() == srv.api_key
+        if sys.platform != "win32":
+            import stat as stat_mod
+
+            assert stat_mod.S_IMODE(srv.keyfile.stat().st_mode) == 0o600
+            assert stat_mod.S_IMODE(srv.keyfile.parent.stat().st_mode) == 0o700
+        keydir = srv.keyfile.parent
+        assert keydir.exists()
+        await lc.stop()
+        assert not keydir.exists()  # key material deleted with the dir
+        assert (await lc.status()).state == "stopped"
+
+    run(go())
+
+
 # ---- HTTP behaviour ----------------------------------------------------------
 
 

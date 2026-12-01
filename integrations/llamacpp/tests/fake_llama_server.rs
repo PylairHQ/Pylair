@@ -1,7 +1,7 @@
 // Fake llama-server for pylair-llamacpp unit tests: a real binary on a
 // real loopback port, compiled per test run with `rustc -O` (the
 // fixtures/test-helper pattern). Honours the llama-server argv the
-// package passes (--host/--port/--api-key/--model/--embeddings/
+// package passes (--host/--port/--api-key-file/--model/--embeddings/
 // --list-devices) and the env knobs below.
 //
 //   FAKE_LLAMA_EXIT_IF=name    exit 7 at spawn when this exe's file stem
@@ -44,7 +44,13 @@ fn main() {
         process::exit(7);
     }
     let port: u16 = arg("--port", &args).unwrap().parse().unwrap();
-    let key = arg("--api-key", &args).unwrap_or_default();
+    // The package passes --api-key-file <path>; the key is the first
+    // line of that file (llama-server semantics: one key per line).
+    let key = arg("--api-key-file", &args)
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .map(|c| c.lines().next().unwrap_or_default().trim().to_string())
+        .unwrap_or_default();
+    let _ = arg("--api-key", &args); // accepted, unused by the package
     let embeddings = args.iter().any(|a| a == "--embeddings");
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     eprintln!("fake: listening on 127.0.0.1:{port}");
