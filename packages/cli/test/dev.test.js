@@ -137,7 +137,7 @@ describe("preflightChecks", () => {
     );
   });
 
-  test("live rustup probes honor the app dir override", async () => {
+  test("live rustup probes honor the app dir override", async (t) => {
     // A deliberately custom (never downloadable) toolchain name makes the
     // override fail closed without network access. If cwd were wrong, the
     // host's working rustc would answer instead and this test would go red.
@@ -151,11 +151,24 @@ describe("preflightChecks", () => {
     try {
       // Control in the empty temp dir, not no-cwd: no-cwd inherits this
       // repository's own pin, which JS-only CI jobs need not have installed.
+      // Some JS-only CI images have no Rust at all; the fake-env tests still
+      // cover cwd propagation there, while this integration check needs a
+      // rustup installation with some selectable default toolchain.
+      const env = realEnv();
+      const rustup = env.run("rustup", ["--version"]);
+      if (!rustup?.startsWith("rustup")) {
+        t.skip("requires rustup");
+        return;
+      }
+      if (env.run("cargo", ["--version"], dir) === null || env.run("rustc", ["--version"], dir) === null) {
+        t.skip("requires a selectable default Rust toolchain");
+        return;
+      }
       // The host default may itself be older than the floor; what matters is
       // that adding the impossible override changes the effective probe.
-      const control = rustToolchain(realEnv(), dir);
+      const control = rustToolchain(env, dir);
       writeFileSync(join(dir, "rust-toolchain.toml"), '[toolchain]\nchannel = "pylair-definitely-not-installed"\n');
-      const overridden = rustToolchain(realEnv(), dir);
+      const overridden = rustToolchain(env, dir);
       assert.equal(overridden.ok, false);
       assert.match(overridden.detail, /active toolchain.*not installed/);
       assert.match(overridden.fix, /rustup toolchain install/);
