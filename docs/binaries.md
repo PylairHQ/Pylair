@@ -250,3 +250,14 @@ Every declared binary carries its license into the app's
 loud build warning, and `THIRD-PARTY-NOTICES/index.json` is the
 machine-readable seed for an SBOM. A missing license file fails the
 build: shipping a binary you cannot account for is not a gray area.
+
+## Packaged inference: `pylair-llamacpp`
+
+The `integrations/llamacpp` package turns the long-running-server
+pattern into a ready integration: declared `llama-server` units (CPU
+and Vulkan on Windows/Linux, Metal on macOS arm64 - every entry
+sha256-pinned, presets printed by `python -m pylair_llamacpp presets`),
+loopback-only serving behind a per-launch API key, `/health` readiness
+through `app.component`, Vulkan-to-CPU variant fallback and a bounded
+crash policy. See `integrations/llamacpp/README.md` and
+`docs/decisions/0016-bundled-inference.md`.

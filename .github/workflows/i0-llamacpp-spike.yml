@@ -196,3 +196,62 @@ jobs:
               | tee -a /tmp/i0-launches.txt
           done
           cat /tmp/i0-launches.txt >> "$GITHUB_STEP_SUMMARY"
+
+  # pylair-llamacpp against the REAL pinned b12655 unit plus the spike's
+  # SmolLM-135M Q2_K model (fetched through pylair.models): one streamed
+  # completion plus one cancelled mid-stream. Package-level proof on top
+  # of the installer spike above; the stub-driven suite stays in ci.yml.
+  llamacpp-pkg:
+    name: llamacpp pkg (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: llama-b12655-bin-ubuntu-x64.tar.gz
+            sha: 372088458e55305e10989066b6f8f82541e96e4278539091b5a67f2223c4bbaf
+          - os: windows-latest
+            asset: llama-b12655-bin-win-cpu-x64.zip
+            sha: 655857e8c4a795a0522743e4599395e0d7f829e812a3ed34216a8f6750f7c07d
+          - os: macos-latest
+            asset: llama-b12655-bin-macos-arm64.tar.gz
+            sha: 03278e8ea62d83d89c9be49f7058d4dbc8a73948a94b77ef6f489e246cba2ae0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      # The upstream linux archive links libgomp.so.1 dynamically (our
+      # release units bundle it; this leg exercises the raw upstream
+      # binary, so the runner needs the system lib).
+      - name: Install libgomp1 (ubuntu only)
+        if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get install -y libgomp1
+      - name: Fetch and verify the pinned unit archive
+        shell: bash
+        run: |
+          set -eo pipefail
+          curl -fsSL --retry 3 -o unit.pkg \
+            "https://github.com/ggml-org/llama.cpp/releases/download/b12655/${{ matrix.asset }}"
+          echo "${{ matrix.sha }}  unit.pkg" | sha256sum -c -
+          mkdir -p unit
+          case "${{ matrix.asset }}" in
+            *.zip) uv run --no-project python -m zipfile -e unit.pkg unit ;;
+            *) tar -xf unit.pkg -C unit ;;
+          esac
+          BIN=$(find "$GITHUB_WORKSPACE/unit" -name 'llama-server*' -type f | head -1)
+          [ -n "$BIN" ] || { echo "llama-server not found in archive"; exit 1; }
+          chmod +x "$BIN" 2>/dev/null || true
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=$(cygpath -m "$BIN"); fi
+          printf 'PYLAIR_BINARIES={"llama-server": "%s"}\n' "$BIN" >> "$GITHUB_ENV"
+      - name: Real-binary pytest
+        working-directory: integrations/llamacpp
+        shell: bash
+        env:
+          PYLAIR_LLAMACPP_REAL: "1"
+          PYLAIR_APP_DATA_DIR: ${{ github.workspace }}/.model-cache
+        run: |
+          uv sync --frozen
+          uv run pytest -q tests/test_real_binary.py

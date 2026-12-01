@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      llamacpp: ${{ steps.filter.outputs.llamacpp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -253,6 +254,37 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: uv run --no-project python test_kill_tree.py
 
+  # pylair-llamacpp unit tests (integrations/llamacpp): the suite compiles
+  # a tiny Rust stub as the fake llama-server and drives it through
+  # pylair.proc, so the leg needs the Rust toolchain as well as uv. It is
+  # gated on its own tree (a llama.cpp packaging break must not fail the
+  # core suites); the real-binary test lives in i0-llamacpp-spike.yml.
+  llamacpp:
+    name: llamacpp (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.llamacpp == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.92.0"
+      - name: Lint and test pylair-llamacpp
+        working-directory: integrations/llamacpp
+        shell: bash
+        run: |
+          uv sync --frozen
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run pytest -q
+
   # W3 wrap adapters: real Gradio and Streamlit apps through the launcher.
   # The frameworks live in the test-only `wrap` dependency group so the
   # python leg stays light; this leg is the only place they install.
@@ -387,6 +419,18 @@ jobs:
           cd python/pylair
           uv sync --frozen --group wrap
           uv run pytest tests/test_wrap_adapters.py -q
+      # Same llamacpp suite as the linux/windows leg, as a step (macOS
+      # runner starvation means macOS coverage lives inside existing jobs).
+      - name: "pylair-llamacpp suite (its own tree changed)"
+        id: llamacpp
+        if: ${{ !cancelled() && needs.changes.outputs.llamacpp == 'true' }}
+        shell: bash
+        run: |
+          cd integrations/llamacpp
+          uv sync --frozen
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+          uv run pytest -q
       - name: Fail the job if any suite failed
         if: ${{ !cancelled() }}
         shell: bash
@@ -395,16 +439,20 @@ jobs:
           RUST: ${{ steps.rust.outcome }}
           PYTHON: ${{ steps.python.outcome }}
           ADAPTERS: ${{ steps.adapters.outcome }}
+          LLAMACPP: ${{ steps.llamacpp.outcome }}
         run: |
           failed=""
           for s in JS RUST PYTHON ADAPTERS; do
             [ "${!s}" = "success" ] || failed="$failed $s(${!s})"
           done
+          if [ "$LLAMACPP" != "skipped" ] && [ "$LLAMACPP" != "success" ]; then
+            failed="$failed LLAMACPP($LLAMACPP)"
+          fi
           if [ -n "$failed" ]; then
             echo "::error::macOS suites that did not pass:$failed"
             exit 1
           fi
-          echo "all four macOS suites passed"
+          echo "all macOS suites passed"
 
   # The one-command story, proven: scaffold a fresh app, build a native
   # installer bundling Python, install/extract on a clean machine, and call

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffRange, isDocsPath, needsCode } from "./ci-changes.mjs";
+import { diffRange, isDocsPath, needsCode, needsLlamacpp } from "./ci-changes.mjs";
 
 test("documentation paths", () => {
   for (const p of [
@@ -49,6 +49,15 @@ test("a change needs the full suite unless EVERY file is documentation", () => {
   assert.equal(needsCode(["docs/a.md", "packages/create-pylair/templates/default/README.md"]), true);
   assert.equal(needsCode(["docs/a.md", "python/pylair/README.md"]), true);
   assert.equal(needsCode([]), true, "an empty diff is not provably docs-only");
+});
+
+test("the llamacpp leg runs only when its package tree changed", () => {
+  assert.equal(needsLlamacpp(["integrations/llamacpp/src/pylair_llamacpp/client.py"]), true);
+  assert.equal(needsLlamacpp(["integrations/llamacpp/README.md"]), true);
+  assert.equal(needsLlamacpp(["integrations\\llamacpp\\pyproject.toml"]), true);
+  assert.equal(needsLlamacpp(["integrations/ollama/src/pylair_ollama/client.py"]), false);
+  assert.equal(needsLlamacpp(["docs/decisions/0016-bundled-inference.md"]), false);
+  assert.equal(needsLlamacpp([]), false);
 });
 
 test("the diff range per event, and when there is none to trust", () => {

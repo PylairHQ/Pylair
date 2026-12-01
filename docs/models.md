@@ -254,9 +254,10 @@ for the full design record.
 
 ## Out of scope
 
-- **No bundled inference runtime.** `pylair.models` fetches and
-  verifies files; running them is your code (`docs/ideas.md` keeps a
-  bundled runtime as an idea).
+- **No bundled inference runtime in core.** `pylair.models` fetches and
+  verifies files; running them is an opt-in integration -
+  `integrations/llamacpp` (`pylair-llamacpp`) ships the bundled
+  llama.cpp backend (decision 0016).
 - **No model registry, quantization, or format handling** — the file
   is opaque bytes plus a hash.
 - **No P2P or multi-source downloads** — one URL, one file.

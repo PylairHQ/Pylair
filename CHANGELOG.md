@@ -6,6 +6,23 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
+## Unreleased
+
+### Added
+
+- `pylair-llamacpp` (`integrations/llamacpp`): bundled local inference
+  via llama.cpp (decision 0016). An app depends on the package, pastes
+  the sha256-pinned unit presets (`python -m pylair_llamacpp presets`)
+  into its pyproject, and gets streaming `chat`/`complete`/`embeddings`
+  through a loopback `llama-server` with a per-launch API key - no
+  Ollama, no system prerequisites. Vulkan-to-CPU fallback with recorded
+  attempts on Windows/Linux, the Metal-capable build directly on macOS
+  arm64, one-restart crash policy, and component readiness through
+  `app.component`. Linux presets point at the `llamacpp-units-b12655`
+  release assets (built by `llamacpp-units.yml`, dispatch only, with
+  bundled libgomp and provenance attestations); CUDA stays opt-in by
+  hand. PyPI publishing is a separate follow-up.
+
 ## npm-v0.1.0-rc.40 (2026-11-30)
 
 ### Fixed
