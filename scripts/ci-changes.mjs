@@ -37,6 +37,16 @@ export function needsLlamacpp(files) {
   return files.some((f) => f.replace(/\\/g, "/").startsWith("integrations/llamacpp/"));
 }
 
+/** `true` when the change should run the chat-template acceptance legs:
+ * the template itself, the inference package it wires, or the scaffolder
+ * that produces it. */
+export function needsChat(files) {
+  return files.some((f) => {
+    const p = f.replace(/\\/g, "/");
+    return p.startsWith("packages/create-pylair/") || p.startsWith("integrations/llamacpp/");
+  });
+}
+
 const ZERO = /^0+$/;
 
 /** The git revision range for this event, or undefined when there is none
@@ -63,12 +73,14 @@ function main() {
   const range = diffRange(process.env);
   let code = true;
   let llamacpp = true;
+  let chat = true;
   let why = `no trusted diff range for event ${process.env.EVENT ?? "?"}: running everything`;
   if (range) {
     try {
       const files = changedFiles(range);
       code = needsCode(files);
       llamacpp = needsLlamacpp(files);
+      chat = needsChat(files);
       why = `${files.length} changed file(s) in ${range}: ${code ? "code changed" : "docs only"}`;
       if (!code) console.log(files.map((f) => `  ${f}`).join("\n"));
     } catch (e) {
@@ -76,9 +88,9 @@ function main() {
     }
   }
   console.log(`changes: ${why}`);
-  console.log(`code=${code} llamacpp=${llamacpp}`);
+  console.log(`code=${code} llamacpp=${llamacpp} chat=${chat}`);
   if (process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT, `code=${code}\nllamacpp=${llamacpp}\n`);
+    appendFileSync(process.env.GITHUB_OUTPUT, `code=${code}\nllamacpp=${llamacpp}\nchat=${chat}\n`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();

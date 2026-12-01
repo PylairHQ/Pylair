@@ -45,6 +45,27 @@ export function wrapUnavailable(local: string | undefined): string | undefined {
   );
 }
 
+/**
+ * The chat template needs `pylair-llamacpp` on PyPI. Until a published
+ * version is recorded in the compatibility manifest (the `llamacpp`
+ * field of the current release entry - set by the pins PR after the
+ * first publish), registry-mode scaffolding cannot pin it, so chat
+ * requires --local, exactly like wrap before its train landed.
+ */
+export function chatUnavailable(local: string | undefined): string | undefined {
+  if (local || currentRelease().llamacpp) return undefined;
+  return (
+    "the chat template needs pylair-llamacpp, which is not in the published Pylair packages yet. " +
+    "Scaffold against a checkout instead: --local /path/to/pylair-repo"
+  );
+}
+
+/** The version the first pylair-llamacpp publish will carry (matches
+ * integrations/llamacpp/pyproject.toml). Only reachable through the
+ * copyTree seam - the CLI gate keeps users off registry mode until
+ * compat.json records the real pin, at which point that pin wins. */
+export const UNPUBLISHED_LLAMACPP_PIN = "0.1.0rc1";
+
 export const WRAP_FRAMEWORKS = ["command", "gradio", "streamlit"] as const;
 export type WrapFramework = (typeof WRAP_FRAMEWORKS)[number];
 
@@ -223,13 +244,16 @@ export function substitutions(
     const root = resolve(local);
     const unixPath = (p: string) => p.replace(/\\/g, "/");
     const py = unixPath(join(root, "python/pylair"));
+    const llamacpp = unixPath(join(root, "integrations/llamacpp"));
     subs.__PYLAIR_PY__ = `pylair @ file://${py.startsWith("/") ? py : `/${py}`}`;
+    subs.__PYLAIR_LLAMACPP__ = `pylair-llamacpp @ file://${llamacpp.startsWith("/") ? llamacpp : `/${llamacpp}`}`;
     subs.__PYLAIR_JS_PKG__ = "@pylair/client";
     subs.__PYLAIR_JS__ = `file:${unixPath(join(root, "packages/client"))}`;
     subs.__PYLAIR_RS__ = `tauri-plugin-pylair = { path = "${unixPath(join(root, "crates/tauri-plugin-pylair"))}" }`;
     subs.__PYLAIR_CLI__ = `file:${unixPath(join(root, "packages/cli"))}`;
   } else {
     subs.__PYLAIR_PY__ = PINS.py;
+    subs.__PYLAIR_LLAMACPP__ = `pylair-llamacpp==${CURRENT.llamacpp ?? UNPUBLISHED_LLAMACPP_PIN}`;
     subs.__PYLAIR_JS_PKG__ = "@pylair/client";
     subs.__PYLAIR_JS__ = PINS.js;
     subs.__PYLAIR_CLI__ = PINS.cli;

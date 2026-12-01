@@ -31,6 +31,10 @@ test("the manifest is well-formed: current exists, newest first, every entry com
   for (const r of compat.releases) {
     assert.ok(r.npm && r.crate && r.pylair && r.date, `incomplete entry: ${JSON.stringify(r)}`);
     assert.ok(Array.isArray(r.notes), `notes must be an array in ${r.npm}`);
+    // Optional: present once pylair-llamacpp is published (the pins PR
+    // after the first publish). Its presence on the current entry opens
+    // registry-mode chat scaffolding.
+    if ("llamacpp" in r) assert.match(r.llamacpp, /^\d+\.\d+\.\d+/, `llamacpp in ${r.npm}`);
   }
 });
 

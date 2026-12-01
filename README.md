@@ -61,6 +61,10 @@ uv sync
 npx pylair dev
 ```
 
+For a zero-prerequisite local chat app (bundled llama.cpp inference, no
+Ollama): `npx create-pylair my-chat --template chat` - from source
+(`--local`) until `pylair-llamacpp` is on PyPI.
+
 The first `pylair dev` compiles the Rust/Tauri side from source, so
 expect a few minutes before the window appears; later runs reuse the
 build cache and start in seconds. `npx pylair build` produces the

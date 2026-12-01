@@ -14,6 +14,7 @@ import {
   WRAP_APPS,
   WRAP_FRAMEWORKS,
   applyUpdater,
+  chatUnavailable,
   copyTree,
   substitutions,
   wrapUnavailable,
@@ -27,7 +28,7 @@ import { scaffolderVersion } from "./version.js";
 import { wordmark } from "./wordmark.js";
 
 const USAGE =
-  "usage: create-pylair <app-name> [--mode bridge|wrap] [--framework command|gradio|streamlit] [--identifier com.x.y] [--local /repo] [--template default] [--with-updater]";
+  "usage: create-pylair <app-name> [--mode bridge|wrap] [--framework command|gradio|streamlit] [--identifier com.x.y] [--local /repo] [--template default|chat] [--with-updater]";
 const VALUE_FLAGS = ["--local", "--identifier", "--template", "--mode", "--into", "--name", "--framework"];
 
 export interface RunIo {
@@ -190,6 +191,10 @@ function scaffold(
   const template = explicit ?? (mode === "wrap" ? "wrap" : "default");
   if (template === "wrap") {
     const why = wrapUnavailable(local);
+    if (why) return fail(why);
+  }
+  if (template === "chat") {
+    const why = chatUnavailable(local);
     if (why) return fail(why);
   }
   const templateDir = join(TEMPLATES, template);
