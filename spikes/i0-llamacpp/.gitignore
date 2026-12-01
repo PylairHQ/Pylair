@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.venv/
+.pylair/
+.cuda-unit/
+.linux-units/
+src-tauri/target/
+src-tauri/resources/
+src-tauri/gen/
+src/api.generated.ts

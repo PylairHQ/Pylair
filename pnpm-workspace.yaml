@@ -3,6 +3,7 @@ packages:
   - "examples/*"
   - "!examples/reference-app"
   - "spikes/*"
+  - "!spikes/i0-llamacpp"
 
 # packages/create-pylair/templates/* is scaffold data, not a workspace member:
 # scaffolded apps must install standalone from the registry, not via the
@@ -10,3 +11,6 @@ packages:
 # examples/reference-app is excluded for the same reason: it simulates a
 # real standalone app (own lockfile, own install) so the acceptance job
 # exercises what users get, not monorepo internals.
+# spikes/i0-llamacpp is excluded for the same reason: it builds through the
+# shipped CLI like a user app, and its own pnpm-workspace.yaml keeps pnpm
+# rooted there.

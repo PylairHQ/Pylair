@@ -42,6 +42,7 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `acceptance-update.yml` | Builds signed updater variants and proves install, update and rollback on all three OSes when updater-owned paths change; also manual. |
 | `audit.yml` | Runs cargo, pnpm and pip dependency audits weekly and on demand; never a PR gate. |
 | `bench.yml` | Runs the three-layer latency bench on all three OSes; manual only. |
+| `i0-llamacpp-spike.yml` | Builds the I0 llama.cpp spike installer and runs the webview self-test on all three OSes; weekly and on demand. |
 | `m0-spike.yml` | Re-runs the M0 packaging spike weekly and on demand as evidence, not a merge gate. |
 | `t0-torch-spike.yml` | Builds the T0 torch spike installer and runs the bridge embed self-test on all three OSes; weekly and on demand. |
 | `publish-crates.yml` | Publishes `tauri-plugin-pylair` to crates.io by manual dispatch with OIDC trusted publishing. |
