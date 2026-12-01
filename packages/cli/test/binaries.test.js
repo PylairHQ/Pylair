@@ -403,6 +403,60 @@ describe("staging", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  test("config parse: drop = true is a valid target, rejects combinations", async () => {
+    const { parseBinariesConfig } = await import("../dist/config.js");
+    const parsed = parseBinariesConfig(
+      {
+        tool: {
+          license: "MIT",
+          "aarch64-apple-darwin": { drop: true },
+        },
+      },
+      "pyproject.toml",
+    );
+    assert.equal(parsed.tool.targets["aarch64-apple-darwin"].drop, true);
+
+    assert.throws(
+      () =>
+        parseBinariesConfig(
+          {
+            tool: {
+              license: "MIT",
+              "aarch64-apple-darwin": { drop: true, url: "https://x.test/t", sha256: "0".repeat(64) },
+            },
+          },
+          "pyproject.toml",
+        ),
+      /drop = true cannot combine with/,
+    );
+    assert.throws(
+      () =>
+        parseBinariesConfig(
+          { tool: { license: "MIT", "aarch64-apple-darwin": { drop: false } } },
+          "pyproject.toml",
+        ),
+      /drop must be exactly true/,
+    );
+  });
+
+  test("drop = true stages nothing and never throws", async () => {
+    const { dir } = appFixture();
+    const binaries = { tool: { license: "MIT", targets: { [TRIPLE]: { drop: true } } } };
+    const staged = await stageBuildBinaries(
+      dir,
+      join(dir, "src-tauri"),
+      binaries,
+      TRIPLE,
+      join(dir, ".cache"),
+    );
+    assert.deepEqual(staged, [], "a dropped binary contributes no staged record");
+    assert.ok(
+      !existsSync(join(dir, "src-tauri", "binaries", `tool-${TRIPLE}`)),
+      "no binary file staged for a dropped target",
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test("url source downloads once into the sha256 cache", async () => {
     const { dir, exe, hex } = appFixture();
     const srv = await serve({ "/tool": { body: exe } });

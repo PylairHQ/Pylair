@@ -38,6 +38,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       llamacpp: ${{ steps.filter.outputs.llamacpp }}
+      chat: ${{ steps.filter.outputs.chat }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -475,6 +476,18 @@ jobs:
           - os: windows-latest
             bundles: "nsis"
             app: scaffold
+          # Chat-template legs (decision 0016 follow-up 2): same flow as
+          # the scaffold legs minus the bridge fixtures; the self-test is
+          # the template's own - model download (tiny CI model through
+          # the documented override) plus one streamed completion. Every
+          # expensive step skips unless the chat inputs changed
+          # (ci-changes.mjs `chat` output).
+          - os: ubuntu-22.04
+            bundles: "deb"
+            app: chat
+          - os: windows-latest
+            bundles: "nsis"
+            app: chat
           - os: macos-latest
             bundles: "app,dmg"
             app: scaffold
@@ -506,11 +519,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: Linux Tauri dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (matrix.app != 'chat' || needs.changes.outputs.chat == 'true')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - name: Build workspace packages (client + cli + scaffolder dists)
+        if: matrix.app != 'chat' || needs.changes.outputs.chat == 'true'
         # pwsh would mask a failed pnpm install if build passed anyway —
         # bash -e aborts on the first failing command.
         shell: bash
@@ -527,6 +541,12 @@ jobs:
           node packages/create-pylair/dist/index.js app-under-test --local .
           # The app lives inside this repo's checkout; without its own
           # workspace root pnpm installs the monorepo instead of the app.
+          echo "packages: []" > app-under-test/pnpm-workspace.yaml
+      - name: Scaffold chat app (local dep wiring)
+        if: matrix.app == 'chat' && needs.changes.outputs.chat == 'true'
+        shell: bash
+        run: |
+          node packages/create-pylair/dist/index.js app-under-test --template chat --local .
           echo "packages: []" > app-under-test/pnpm-workspace.yaml
       - name: Two-window self-test capability (scaffold legs)
         if: matrix.app == 'scaffold'
@@ -881,12 +901,14 @@ jobs:
           uv add numpy
           printf '\nimport numpy  # native wheel must load inside the bundle\n' >> backend/app.py
       - name: Install app deps
+        if: matrix.app != 'chat' || needs.changes.outputs.chat == 'true'
         working-directory: ${{ env.APP_DIR }}
         shell: bash
         run: |
           pnpm install --no-frozen-lockfile
           uv sync
       - name: External-binaries fixture (decision 0014)
+        if: matrix.app != 'chat'
         shell: bash
         working-directory: ${{ env.APP_DIR }}
         run: |
@@ -960,10 +982,11 @@ jobs:
             echo "executable = \"$UNIT_EXE\""
           } >> pyproject.toml
       - name: pylair build (stages interpreter, env, prunes, tauri build)
+        if: matrix.app != 'chat' || needs.changes.outputs.chat == 'true'
         working-directory: ${{ env.APP_DIR }}
         run: pnpm exec pylair build --bundles ${{ matrix.bundles }}
       - name: Tripwire — release exe is a GUI binary (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (matrix.app != 'chat' || needs.changes.outputs.chat == 'true')
         working-directory: ${{ env.APP_DIR }}
         shell: pwsh
         run: |
@@ -978,7 +1001,7 @@ jobs:
           if ($sub -ne 2) { Write-Error "PE subsystem $sub — expected 2 (GUI)"; exit 1 }
           Write-Output "PE subsystem = $sub (GUI)"
       - name: Self-test installed app (Linux, clean container, no Python)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.app != 'chat'
         working-directory: ${{ env.APP_DIR }}
         run: |
           DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
@@ -994,7 +1017,7 @@ jobs:
             apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -qq libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 ca-certificates >/dev/null
             /r/usr/bin/$APP_BIN --self-test'
       - name: Self-test installed app (Linux GUI path, deb + AppImage)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.app != 'chat'
         working-directory: ${{ env.APP_DIR }}
         run: |
           DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
@@ -1125,7 +1148,7 @@ jobs:
             echo "bundle validation deferred: template predates diagnostics wiring (restored in the pins PR)"
           fi
       - name: Self-test installed app (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.app != 'chat'
         working-directory: ${{ env.APP_DIR }}
         run: |
           # pipefail: the webview self-test tees its log below — without
@@ -1198,8 +1221,54 @@ jobs:
           fi
           # WindowDestroyed on the main thread — the rc.3 window-close panic.
           env -i HOME="$HOME" PATH=/usr/bin:/bin PYLAIR_SELF_TEST_WINDOW_CLOSE=1 "$GITHUB_WORKSPACE/$APP_DIR/$APP/Contents/MacOS/$APP_BIN"
+      # macOS chat coverage lives inside the existing scaffold leg (the
+      # starvation rule: never a new macOS job). Same proof as the
+      # ubuntu/windows chat legs: tiny model through the documented
+      # override, one streamed completion, verdict exits the app 0/5.
+      - name: Scaffold + build chat app (macOS)
+        if: runner.os == 'macOS' && matrix.app == 'scaffold' && needs.changes.outputs.chat == 'true'
+        shell: bash
+        run: |
+          node packages/create-pylair/dist/index.js chat-app-under-test --template chat --local .
+          echo "packages: []" > chat-app-under-test/pnpm-workspace.yaml
+          cd chat-app-under-test
+          pnpm install --no-frozen-lockfile
+          uv sync
+          pnpm exec pylair build --bundles app
+
+      - name: Chat self-test installed app (macOS)
+        if: runner.os == 'macOS' && matrix.app == 'scaffold' && needs.changes.outputs.chat == 'true'
+        shell: bash
+        env:
+          CHAT_MODEL_NAME: smollm2-135m-q2k
+          CHAT_MODEL_URL: https://huggingface.co/second-state/SmolLM-135M-Instruct-GGUF/resolve/24b2243231d5a7b55cbd3f35a99ce2eda85c0310/SmolLM-135M-Instruct-Q2_K.gguf
+          CHAT_MODEL_SHA256: 2dadcdb51a384f161d18fefa3d3b8ce779c4b603e2538b6d2bd4ea1edb64e803
+          CHAT_MODEL_SIZE: "88201632"
+        run: |
+          set -eo pipefail
+          # APP already starts with chat-app-under-test/ (find ran from
+          # the repo root) - prefix the workspace only, never the app
+          # dir twice. Fail with a clear message when the build output
+          # is missing instead of a bare exit 127.
+          APP=$(find chat-app-under-test/src-tauri/target/release/bundle/macos -name '*.app' | head -1)
+          BIN="$GITHUB_WORKSPACE/$APP/Contents/MacOS/chat-app-under-test"
+          if [ -z "$APP" ] || [ ! -x "$BIN" ]; then
+            echo "chat app binary missing: expected executable at $BIN" >&2
+            echo "(APP='$APP' - the .app bundle did not build or the layout changed)" >&2
+            exit 1
+          fi
+          cd /tmp && env -i HOME="$HOME" PATH=/usr/bin:/bin \
+            PYLAIR_SELF_TEST_WEBVIEW=1 \
+            CHAT_MODEL_NAME="$CHAT_MODEL_NAME" CHAT_MODEL_URL="$CHAT_MODEL_URL" \
+            CHAT_MODEL_SHA256="$CHAT_MODEL_SHA256" CHAT_MODEL_SIZE="$CHAT_MODEL_SIZE" \
+            "$BIN" | tee /tmp/wst-chat.log
+          grep -q "webview-self-test:" /tmp/wst-chat.log || {
+            echo "no webview-self-test verdict in the chat app output" >&2
+            exit 1
+          }
+
       - name: Self-test installed app (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.app != 'chat'
         working-directory: ${{ env.APP_DIR }}
         shell: pwsh
         run: |
@@ -1306,6 +1375,69 @@ jobs:
           if (-not $wc.WaitForExit(120000)) { $wc.Kill(); Write-Error 'window-close self-test timed out'; exit 1 }
           if ($wc.ExitCode -ne 0) { Write-Error "window-close self-test exit $($wc.ExitCode)"; exit 1 }
           $env:PYLAIR_SELF_TEST_WINDOW_CLOSE = $null
+
+      # The chat template's own acceptance proof (decision 0016 follow-up
+      # 2): the installed app, pointed at the tiny CI model through the
+      # documented CHAT_MODEL_* override - NOT a test-only path, the same
+      # knob users have - starts llama-server and streams one completion
+      # through the real bridge. The app's own self-test driver reports
+      # the verdict and the host exits 0/5.
+      - name: Chat self-test installed app (Linux)
+        if: runner.os == 'Linux' && matrix.app == 'chat' && needs.changes.outputs.chat == 'true'
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          CHAT_MODEL_NAME: smollm2-135m-q2k
+          CHAT_MODEL_URL: https://huggingface.co/second-state/SmolLM-135M-Instruct-GGUF/resolve/24b2243231d5a7b55cbd3f35a99ce2eda85c0310/SmolLM-135M-Instruct-Q2_K.gguf
+          CHAT_MODEL_SHA256: 2dadcdb51a384f161d18fefa3d3b8ce779c4b603e2538b6d2bd4ea1edb64e803
+          CHAT_MODEL_SIZE: "88201632"
+        run: |
+          DEB=$(find src-tauri/target/release/bundle/deb -name '*.deb' | head -1)
+          dpkg -x "$DEB" /tmp/approot
+          for i in 1 2 3; do docker pull ubuntu:22.04 && break || sleep 15; done
+          docker run --rm -e APP_BIN="$APP_BIN"             -e CHAT_MODEL_NAME -e CHAT_MODEL_URL -e CHAT_MODEL_SHA256 -e CHAT_MODEL_SIZE             -e PYLAIR_SELF_TEST_WEBVIEW=1             -v /tmp/approot:/r:ro ubuntu:22.04 bash -c '
+            set -eo pipefail; export DEBIAN_FRONTEND=noninteractive
+            sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list
+            for i in 1 2 3; do apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq && break || sleep 10; done
+            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y -qq libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 librsvg2-2 ca-certificates xvfb libfuse2 >/dev/null
+            # 300 s: the tiny model is 88 MB but the HF download inside a
+            # container is the variable cost.
+            timeout 300 xvfb-run -a /r/usr/bin/$APP_BIN' | tee /tmp/wst-chat.log
+          grep -q "webview-self-test:" /tmp/wst-chat.log || {
+            echo "no webview-self-test verdict in the chat app output" >&2
+            exit 1
+          }
+
+      - name: Chat self-test installed app (Windows)
+        if: runner.os == 'Windows' && matrix.app == 'chat' && needs.changes.outputs.chat == 'true'
+        working-directory: ${{ env.APP_DIR }}
+        shell: pwsh
+        env:
+          CHAT_MODEL_NAME: smollm2-135m-q2k
+          CHAT_MODEL_URL: https://huggingface.co/second-state/SmolLM-135M-Instruct-GGUF/resolve/24b2243231d5a7b55cbd3f35a99ce2eda85c0310/SmolLM-135M-Instruct-Q2_K.gguf
+          CHAT_MODEL_SHA256: 2dadcdb51a384f161d18fefa3d3b8ce779c4b603e2538b6d2bd4ea1edb64e803
+          CHAT_MODEL_SIZE: "88201632"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $i = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $i) { Write-Error 'nsis installer not found'; exit 1 }
+          $inst = Start-Process -FilePath $i.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($inst.ExitCode -ne 0) { Write-Error "nsis install exit $($inst.ExitCode)"; exit 1 }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" `
+                -Recurse -Filter "$env:APP_BIN.exe" -Depth 3 -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+          if (-not $exe) { Write-Error "installed $env:APP_BIN.exe not found"; exit 1 }
+          $env:PYLAIR_SELF_TEST_WEBVIEW = '1'
+          $out = Join-Path $env:TEMP 'wst-chat-out.txt'
+          $err = Join-Path $env:TEMP 'wst-chat-err.txt'
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $env:TEMP `
+                -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Error 'chat self-test timed out'; exit 1 }
+          Get-Content $out,$err -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { Write-Error "chat self-test exit $($p.ExitCode)"; exit 1 }
+          if (-not (Select-String -Path $out -Pattern 'webview-self-test:' -Quiet -ErrorAction SilentlyContinue)) {
+            Write-Error 'no webview-self-test verdict in the chat app output'
+            exit 1
+          }
 
   # Wrap mode, the real thing (docs/wrap-mode-brief.md section 7): scaffold a
   # wrap app against THIS checkout (--local), build the installer, install it

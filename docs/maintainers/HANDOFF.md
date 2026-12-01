@@ -88,6 +88,12 @@ cover the bundled CPython.
    entries move `version` and `resolved` only and carry no `integrity`:
    the correct hash cannot exist before the npm publish, and a hash
    from a local pre-publish pack is worse than none (see step 8).
+4b. `pylair-llamacpp` joins the version surfaces once published: the
+   optional `llamacpp` field in the current `compat.json` entry (its
+   presence opens registry-mode chat scaffolding), the
+   `packages/create-pylair/test/golden-chat.json` golden
+   (`GOLDEN_WRITE=1 pnpm test` in create-pylair regenerates it), and the
+   chat template's lockfiles.
 5. Move the orientation surfaces in the same pins PR: the root README
    install and version paragraph, plus this file's header and "Where the
    tree is" section. `scripts/check-orientation-docs.mjs` enforces the

@@ -185,6 +185,7 @@ export async function stageBinaryNotices(
         { bare: true },
       );
     const target = decl.targets[triple];
+    if (target?.drop) continue; // not shipped on this target - no notice owed
     let host = "";
     if (target?.url) {
       try {

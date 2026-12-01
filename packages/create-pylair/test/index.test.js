@@ -122,7 +122,7 @@ test("Tauri npm ranges stay on the locked crate minor in templates and learning 
     assert.ok(seen.length > 0, `${label} has no @tauri-apps npm packages to pin`);
   }
 
-  for (const template of ["default", "wrap"]) {
+  for (const template of ["default", "wrap", "chat"]) {
     const pkg = JSON.parse(
       readFileSync(new URL(`../templates/${template}/package.json.tmpl`, import.meta.url), "utf8"),
     );

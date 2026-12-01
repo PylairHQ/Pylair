@@ -238,7 +238,7 @@ Still open:
 
 1. `pylair-llamacpp` package: status/chat/complete/embeddings +
    variant selection, mirroring `pylair-ollama`. **(in progress)**
-2. `chat` scaffold template using llama.cpp.
+2. `chat` scaffold template using llama.cpp. **(in progress)**
 3. whisper.cpp for speech-to-text, same unit pattern.
 4. Optional: first-class `variant` key or lazy-download for GPU units
    (0014 v2).

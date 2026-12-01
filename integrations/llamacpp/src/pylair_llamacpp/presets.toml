@@ -54,3 +54,12 @@ executable = "llama-server.exe"
 url = "https://github.com/PylairHQ/Pylair/releases/download/llamacpp-units-b12655/llama-server-vulkan-linux-x64.tar.gz"
 sha256 = "3f6a2867f8b7610fea160c7e7260e0ea9cb08e9c34d9d8fac20362f37daf71cf"
 executable = "llama-server"
+
+# llama.cpp ships no Vulkan build for macOS (Metal is the GPU path
+# there), so the unit is explicitly dropped on both darwin targets -
+# the marker records the intent instead of failing the build.
+[tool.pylair.binaries.llama-server-vulkan.aarch64-apple-darwin]
+drop = true
+
+[tool.pylair.binaries.llama-server-vulkan.x86_64-apple-darwin]
+drop = true

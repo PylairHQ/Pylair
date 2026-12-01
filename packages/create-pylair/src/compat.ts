@@ -18,6 +18,10 @@ export interface CompatRelease {
   crate: string;
   /** pylair on PyPI. */
   pylair: string;
+  /** pylair-llamacpp on PyPI - optional: absent on releases that
+   * predate the package. Its presence on the current entry is what
+   * opens registry-mode scaffolding of the chat template. */
+  llamacpp?: string;
   date: string;
   /** Manual steps a user upgrading through this release must apply. */
   notes: string[];

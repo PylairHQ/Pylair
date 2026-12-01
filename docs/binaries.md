@@ -42,6 +42,26 @@ and hands the directory to the plugin, so dev and release resolve
 through one mechanism. There is no PATH fallback anywhere: a machine
 that happens to have ffmpeg installed is irrelevant, by design.
 
+### Dropping a binary on some targets
+
+A binary that only exists on some platforms - a Vulkan unit with no
+macOS build upstream, say - declares its real targets normally and
+marks the rest with `drop = true`:
+
+```toml
+[tool.pylair.binaries.llama-server-vulkan.aarch64-apple-darwin]
+drop = true
+```
+
+Without any entry the build fails closed (a half-staged installer that
+runs on one OS and crashes on another is the failure mode the strictness
+exists to prevent); `drop = true` is the explicit, reviewable record
+that the omission is intentional. The target ships nothing: no staged
+file, no runtime mapping, no license notice, and the build treats the
+binary as absent there - app code must already know never to resolve it
+on that platform, exactly as if the binary were undeclared. `drop`
+combines with no other key.
+
 ## Directory units
 
 A unit ships the whole executable-plus-libraries tree. `executable`

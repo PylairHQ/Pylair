@@ -1,0 +1,75 @@
+# __APP_NAME__
+
+A local-first chat app: a bundled llama.cpp server running entirely on
+this machine. No account, no Ollama, no system prerequisites - the
+installer carries everything it needs.
+
+Built with [Pylair](https://github.com/PylairHQ/Pylair) and
+`pylair-llamacpp` (decision 0016: bundled inference).
+
+## Run it
+
+```sh
+npm install
+uv sync
+npx pylair dev      # supervised dev: python hot reload + vite
+npx pylair build    # native installer with bundled python
+```
+
+## First run
+
+The first launch downloads the model once: **Qwen2.5-1.5B-Instruct
+Q4_K_M, about 1.04 GB** (Apache-2.0). A progress bar shows the download;
+every launch after that starts straight from disk. Nothing is sent
+anywhere - the server binds loopback only and requires a random
+per-launch API key nothing else on the machine knows.
+
+The model lives in the app's data directory under `models/`:
+
+- Windows: `%APPDATA%/__APP_ID__/models/`
+- macOS: `~/Library/Application Support/__APP_ID__/models/`
+- Linux: `~/.local/share/__APP_ID__/models/`
+
+Delete it there and the next launch downloads it again.
+
+## Swapping the model
+
+Any GGUF works as long as it is sha256-pinned. Two ways:
+
+1. **In code**: pass your own `ModelSpec` - edit `backend/app.py`'s
+   `_config()` and construct `LlamaConfig(model=ModelSpec(name=...,
+   url=..., sha256=..., size=...))` directly.
+2. **Without code changes** (how CI swaps in a tiny model): set these
+   environment variables before launching the app:
+
+   ```sh
+   CHAT_MODEL_NAME=my-model \
+   CHAT_MODEL_URL=https://example.com/model.gguf \
+   CHAT_MODEL_SHA256=<64 hex chars> \
+   CHAT_MODEL_SIZE=<bytes, optional - feeds the progress bar> \
+   ./your-app
+   ```
+
+A smaller documented alternative to the default is a 0.5B instruct
+model at Q4_K_M (roughly 350-400 MB); quality drops noticeably below
+that.
+
+## Variants and CUDA
+
+On Windows/Linux the package tries the Vulkan build first and falls
+back to CPU; on macOS it uses the Metal-capable build directly. The
+status line at the bottom of the window shows which backend you got.
+
+CUDA is never shipped by default: it would add about 1.3 GB to the
+installer. To opt in, declare a `llama-server-cuda` unit in
+`pyproject.toml` yourself (the recipe is in the `pylair-llamacpp`
+README under integrations/llamacpp) and select it in `_config()` with
+`LlamaConfig(variant="cuda", ...)`.
+
+## Security model in one paragraph
+
+The server listens on `127.0.0.1` only, on a fresh random port per
+launch, and every request needs a 128-bit random API key generated at
+launch and passed to the server by file (never on the command line).
+The model download is sha256-verified before use. The chat UI makes no
+network calls of its own.

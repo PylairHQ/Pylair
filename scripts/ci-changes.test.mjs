@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffRange, isDocsPath, needsCode, needsLlamacpp } from "./ci-changes.mjs";
+import { diffRange, isDocsPath, needsChat, needsCode, needsLlamacpp } from "./ci-changes.mjs";
 
 test("documentation paths", () => {
   for (const p of [
@@ -58,6 +58,17 @@ test("the llamacpp leg runs only when its package tree changed", () => {
   assert.equal(needsLlamacpp(["integrations/ollama/src/pylair_ollama/client.py"]), false);
   assert.equal(needsLlamacpp(["docs/decisions/0016-bundled-inference.md"]), false);
   assert.equal(needsLlamacpp([]), false);
+});
+
+test("the chat legs run when the template, package or scaffolder changed", () => {
+  assert.equal(needsChat(["packages/create-pylair/templates/chat/src/App.tsx"]), true);
+  assert.equal(needsChat(["packages/create-pylair/src/scaffold.ts"]), true);
+  assert.equal(needsChat(["integrations/llamacpp/src/pylair_llamacpp/client.py"]), true);
+  assert.equal(needsChat(["packages\\create-pylair\\templates\\chat\\README.md.tmpl"]), true);
+  assert.equal(needsChat(["packages/cli/src/cli.ts"]), false);
+  assert.equal(needsChat(["integrations/ollama/src/pylair_ollama/client.py"]), false);
+  assert.equal(needsChat(["docs/decisions/0016-bundled-inference.md"]), false);
+  assert.equal(needsChat([]), false);
 });
 
 test("the diff range per event, and when there is none to trust", () => {

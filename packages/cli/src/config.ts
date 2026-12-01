@@ -51,6 +51,9 @@ export interface BinaryTarget {
   member?: string;
   executable?: string;
   manifest?: string;
+  /** Explicitly not shipped on this target (cross-platform binaries
+   *  that only exist on some OSes - vulkan units on darwin). */
+  drop?: boolean;
 }
 
 /** A `[tool.pylair.binaries.<name>]` entry. `member` means the single-file
@@ -75,7 +78,7 @@ export const KNOWN_TRIPLES = [
 ] as const;
 
 const BINARY_KEYS = ["license", "license_file", "license_url", "version"] as const;
-const TARGET_KEYS = ["path", "url", "sha256", "member", "executable", "manifest"] as const;
+const TARGET_KEYS = ["path", "url", "sha256", "member", "executable", "manifest", "drop"] as const;
 
 /** The relative-path shape both archive members and unit executables use:
  * forward slashes, no absolute form, no empty or `..` segments. */
@@ -146,6 +149,17 @@ export function parseBinariesConfig(
         throw new Error(`${tw} member must be a string (${pyproject})`);
       if (tt.manifest !== undefined && typeof tt.manifest !== "string")
         throw new Error(`${tw} manifest must be a string (${pyproject})`);
+      if (tt.drop !== undefined && tt.drop !== true)
+        throw new Error(`${tw} drop must be exactly true - it records that the binary is intentionally not shipped on this target (${pyproject})`);
+      if (tt.drop === true) {
+        const rest = Object.keys(tt).filter((k) => k !== "drop");
+        if (rest.length)
+          throw new Error(
+            `${tw} drop = true cannot combine with ${rest.join(", ")} - a dropped target ships nothing (${pyproject})`,
+          );
+        targets[triple] = { drop: true };
+        continue;
+      }
       const executable = tt.executable as string | undefined;
       const member = tt.member as string | undefined;
       const isUnit = executable !== undefined;

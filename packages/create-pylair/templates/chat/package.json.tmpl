@@ -1,0 +1,30 @@
+{
+  "name": "__APP_NAME__",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "pylair": "pylair"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "~2.13",
+    "react": "^19",
+    "react-dom": "^19",
+    "__PYLAIR_JS_PKG__": "__PYLAIR_JS__"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.13",
+    "@pylair/cli": "__PYLAIR_CLI__",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5.6",
+    "vite": "^7"
+  },
+  "allowScripts": {
+    "esbuild": true
+  }
+}
