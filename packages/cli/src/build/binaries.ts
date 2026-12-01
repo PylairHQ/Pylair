@@ -337,6 +337,7 @@ export async function stageBuildBinaries(
     const decl = binaries[name]!;
     const target = decl.targets[triple];
     if (!target) throw missingTargetError(name, triple);
+    if (target.drop) continue;
     if (target.executable) {
       await stageUnitTree(name, target, join(resourcesDir, name), {
         cacheDir,
@@ -469,6 +470,7 @@ export async function prepareDevBinaries(
     const decl = binaries[name]!;
     const target = decl.targets[triple];
     if (!target) throw missingTargetError(name, triple);
+    if (target.drop) continue;
     if (target.executable) {
       await stageUnitTree(name, target, join(dir, name), { cacheDir, appDir, targetTriple: triple, get: opts?.get });
       staged.push({ name, shape: "unit", executable: target.executable });

@@ -176,6 +176,10 @@ export function binaryChecks(appDir: string, cfg: PylairConfig, add: AddCheck): 
   for (const name of names) {
     const decl = cfg.binaries[name]!;
     const target = triple ? decl.targets[triple] : undefined;
+    if (target?.drop) {
+      add(`binary ${name}`, true, `dropped on this host (drop = true) - ships nothing here`);
+      continue;
+    }
     if (!triple || !target) {
       add(
         `binary ${name}`,
