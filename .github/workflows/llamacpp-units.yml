@@ -58,8 +58,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # --prerelease matters: releases/latest falls back to the newest
+          # non-prerelease when none is explicitly latest, so a normal
+          # --latest=false release would still surface as the repo's
+          # Latest next to the npm-v* prereleases.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
-            gh release create "$TAG" --latest=false --repo "$GITHUB_REPOSITORY" \
+            gh release create "$TAG" --latest=false --prerelease --repo "$GITHUB_REPOSITORY" \
               --title "llama.cpp b12655 linux units" \
               --notes "linux llama-server units for pylair-llamacpp: upstream b12655 plus bundled libgomp.so.1 (GPL-3.0+ with GCC Runtime Library Exception 3.1), \$ORIGIN rpaths. Built reproducibly by llamacpp-units.yml."
 

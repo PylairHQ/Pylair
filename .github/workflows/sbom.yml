@@ -63,7 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100"             --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
           if [ -z "$rel_id" ]; then
             echo "no release (draft or published) for tag '$TAG'"
             exit 1
@@ -105,7 +105,10 @@ jobs:
       # Upload via the resolved release id, deleting same-named assets
       # first (rerun-safe, matching --clobber semantics). Works for draft
       # and published releases alike - no dependence on gh's by-tag
-      # lookup seeing drafts.
+      # lookup seeing drafts. The upload POST must target
+      # uploads.github.com (GitHub REST docs, "Upload a release asset"):
+      # gh api only redirects to the uploads host when given the full
+      # URL - a relative path posts to api.github.com and 404s.
       - name: Upload assets to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -113,9 +116,16 @@ jobs:
         run: |
           for f in sbom/*.cdx.json; do
             name=$(basename "$f")
-            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?per_page=100"               --jq ".[] | select(.name == \"$name\") | .id" | head -1)
+            # cdx.json names are [A-Za-z0-9._-] only, so no URL-encoding
+            # is needed in the query string - assert it rather than
+            # encode, so an unexpected character fails loudly.
+            if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "unexpected characters in asset name '$name' - refusing to upload unencoded"
+              exit 1
+            fi
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?per_page=100" --jq ".[] | select(.name == \"$name\") | .id" | head -1)
             if [ -n "$existing" ]; then
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing" > /dev/null
             fi
-            gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?name=$name"               -X POST -H "Content-Type: application/octet-stream" --input "$f"               --jq .name
+            gh api "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?name=$name" -X POST -H "Content-Type: application/octet-stream" --input "$f" --jq .name
           done
