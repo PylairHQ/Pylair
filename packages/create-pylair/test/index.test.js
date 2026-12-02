@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MIN_RUST_VERSION, RUST_TOOLCHAIN_PIN } from "../dist/preflight.js";
 
 const bin = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
@@ -45,6 +46,7 @@ test("scaffolds a complete app skeleton", () => {
     "pyproject.toml",
     "requirements.txt",
     "package.json",
+    "rust-toolchain.toml",
     "backend/app.py",
     "src-tauri/Cargo.toml",
     "src-tauri/Cargo.lock",
@@ -141,6 +143,65 @@ test("Tauri npm ranges stay on the locked crate minor in templates and learning 
   }
 });
 
+test("Rust floor, toolchain pin, and locked Tauri MSRV stay aligned", () => {
+  // Deliberately a lookup, not a guess: when the template lock crosses a
+  // Tauri minor this test fails until someone verifies that minor's MSRV
+  // and records it here. Cargo.lock carries the resolved Tauri version but
+  // not its rust-version field, so this verified table is the tripwire.
+  const MSRV_BY_TAURI_MINOR = { "2.13": "1.92" };
+  const [pinMajor, pinMinor] = RUST_TOOLCHAIN_PIN.split(".");
+  assert.equal(`${pinMajor}.${pinMinor}`, MIN_RUST_VERSION, "toolchain pin and doctor floor diverged");
+
+  for (const template of ["default", "wrap", "chat"]) {
+    const root = new URL(`../templates/${template}/`, import.meta.url);
+    const cargo = readFileSync(new URL("src-tauri/Cargo.toml.tmpl", root), "utf8");
+    assert.match(
+      cargo,
+      new RegExp(`^rust-version = "${esc(MIN_RUST_VERSION)}"$`, "m"),
+      `template ${template} rust-version drifted from the doctor floor`,
+    );
+    assert.equal(
+      readFileSync(new URL("rust-toolchain.toml", root), "utf8"),
+      `[toolchain]\nchannel = "${RUST_TOOLCHAIN_PIN}"\n`,
+      `template ${template} does not pin the scaffolded rustup toolchain`,
+    );
+    const lock = readFileSync(new URL("src-tauri/Cargo.lock", root), "utf8");
+    const tauri = lock.match(/name = "tauri"\nversion = "([^"]+)"/);
+    assert.ok(tauri, `template ${template} Cargo.lock does not resolve the tauri crate`);
+    const minor = tauri[1].split(".").slice(0, 2).join(".");
+    const msrv = MSRV_BY_TAURI_MINOR[minor];
+    assert.ok(msrv, `verify the Rust MSRV of tauri ${minor} and record it in this test`);
+    assert.equal(MIN_RUST_VERSION, msrv, `template ${template} locks tauri ${tauri[1]}, whose MSRV is ${msrv}`);
+  }
+
+  // The plugin crate inherits the workspace rust-version, so the published
+  // metadata must admit the same floor its mandatory tauri 2.13 dependency
+  // does. The checked-in example apps are user-facing compile surfaces too
+  // (the learning docs offer them as standalone sparse checkouts), so they
+  // carry the same pin a fresh scaffold does instead of depending on the
+  // repository-root override.
+  const floorRe = new RegExp(`^rust-version = "${esc(MIN_RUST_VERSION)}"$`, "m");
+  assert.match(
+    readFileSync(new URL("../../../Cargo.toml", import.meta.url), "utf8"),
+    floorRe,
+    "workspace rust-version drifted from the doctor floor",
+  );
+  const examples = fileURLToPath(new URL("../../../examples", import.meta.url));
+  const exampleApps = readdirSync(join(examples, "learn"))
+    .filter((name) => /^\d\d-/.test(name))
+    .map((name) => join(examples, "learn", name));
+  exampleApps.push(join(examples, "reference-app"));
+  for (const appDir of exampleApps) {
+    const manifest = join(appDir, "src-tauri", "Cargo.toml");
+    assert.match(readFileSync(manifest, "utf8"), floorRe, `${manifest} rust-version drifted from the doctor floor`);
+    assert.equal(
+      readFileSync(join(appDir, "rust-toolchain.toml"), "utf8"),
+      `[toolchain]\nchannel = "${RUST_TOOLCHAIN_PIN}"\n`,
+      `${appDir} does not pin the standalone example rustup toolchain`,
+    );
+  }
+});
+
 test("--local wires all three deps at the checkout", () => {
   const dir = mkdtempSync(join(tmpdir(), "create-pylair-"));
   const res = scaffold(["local-app", "--local", "/fake/repo"], dir);
@@ -204,6 +265,7 @@ test("--mode wrap --local scaffolds a wrap app with no React and no remote capab
   const app = join(dir, "w-app");
   for (const f of [
     "pyproject.toml",
+    "rust-toolchain.toml",
     "app/main.py",
     "ui/index.html",
     "ui/restarting.html",
@@ -293,6 +355,7 @@ test("--into adds the wrap shell to an existing project without overwriting anyt
   const out = JSON.parse(res.stdout.trim().split("\n").pop());
   assert.ok(out.kept.includes("package.json"));
   assert.ok(out.written.includes("src-tauri/tauri.conf.json"));
+  assert.ok(existsSync(join(dir, "rust-toolchain.toml")), "the added shell carries its rustup pin");
   assert.equal(readFileSync(join(dir, "pyproject.toml"), "utf8"), "# mine\n");
   assert.equal(readFileSync(join(dir, "package.json"), "utf8"), "{}\n");
   assert.ok(!existsSync(join(dir, "app")), "no sample app in an existing project");

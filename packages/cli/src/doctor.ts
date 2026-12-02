@@ -9,7 +9,7 @@ import { loadConfig, loadTauriConfig, type PylairConfig } from "./config.js";
 import { venvPython } from "./dev.js";
 import { hostTriple } from "./build.js";
 import { inventoryArchive, verifyDirectoryManifest } from "./build/units.js";
-import { nativeToolchain, probe, realEnv } from "./preflight.js";
+import { nativeToolchain, probe, realEnv, rustToolchain } from "./preflight.js";
 import { ui, type Hint } from "./ui/index.js";
 import { wrapWarnings } from "./wrapconfig.js";
 import { STAGED_APP, runSmokeImports, smokeImports } from "./wrapbuild.js";
@@ -354,9 +354,10 @@ export async function doctor(appDir: string): Promise<number> {
   const uvVer = probe("uv", ["--version"]);
   add("uv", !!uvVer, uvVer ?? "not found", { fix: "install uv: https://docs.astral.sh/uv/" });
   add("node", true, process.version);
-  const cargoVer = probe("cargo", ["--version"]);
-  add("rust/cargo", !!cargoVer, cargoVer ?? "not found", { fix: "install Rust: https://rustup.rs" });
-  const tc = nativeToolchain(realEnv());
+  const env = realEnv();
+  const rust = rustToolchain(env, appDir);
+  add("rust/cargo", rust.ok, rust.detail, rust.fix ? { fix: rust.fix } : undefined);
+  const tc = nativeToolchain(env);
   add("native toolchain", tc.ok, tc.detail, tc.fix ? { fix: tc.fix } : undefined);
 
   let triple = "unsupported";

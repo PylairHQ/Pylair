@@ -12,8 +12,8 @@ reference pages for depth instead of repeating them.
 ## Prerequisites
 
 Install the tools listed in the [root README](../../README.md#prerequisites):
-Node 22 or newer, `uv`, Rust and the native toolchain for your OS. Then check
-the machine once with:
+Node 22 or newer, `uv`, Rust 1.92 or newer, and the native toolchain for
+your OS. Then check the machine once with:
 
 ```sh
 npx pylair doctor
