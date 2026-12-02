@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
-import { codegenEnv } from "../dist/dev.js";
+import { codegenEnv, uvSyncArgs } from "../dist/dev.js";
 import { importRoot } from "../dist/config.js";
 import { formatMissing, missingTools, preflightChecks, realEnv, rustToolchain } from "../dist/preflight.js";
 
@@ -19,6 +19,13 @@ describe("codegenEnv", () => {
   test("nested source dirs resolve their parent", () => {
     const env = codegenEnv("/app", "src/backend");
     assert.equal(env.PYTHONPATH, join("/app", "src"));
+  });
+});
+
+describe("uvSyncArgs", () => {
+  test("dev sync selects the configured bundled interpreter class", () => {
+    assert.deepEqual(uvSyncArgs("3.12"), ["sync", "--python", "3.12"]);
+    assert.deepEqual(uvSyncArgs("3.13"), ["sync", "--python", "3.13"]);
   });
 });
 

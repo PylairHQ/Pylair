@@ -152,12 +152,19 @@ config file.
 app-module = "app.backend"        # required: module holding @expose functions
 source = "backend"                # dir staged into resources/ (default "backend")
 requirements = "requirements.txt" # locked deps (default "requirements.txt")
-python-version = "3.12"           # bundled CPython class: "3.12" | "3.13"
+python-version = "3.12"           # dev + bundled CPython class: "3.12" | "3.13"
 prune = ["my/extra/dir"]          # additions to the default deny-list
 bundles = "dmg,app"               # optional override for tauri --bundles
 include = [".env.example"]        # stage a path even though it matches
                                   # the secret-looking exclusions
 ```
+
+`python-version` is the single interpreter-class setting: `pylair dev` passes
+it to `uv sync --python`, and `pylair build` bundles that CPython class.
+Fresh scaffolds also carry a `.python-version` so even a manual `uv sync`
+selects the same interpreter. Existing projects do not need the file - the
+CLI flag wins - but `pylair doctor` checks that an existing `.venv` matches
+the configured bundle class.
 
 ## What ships from your source folder
 

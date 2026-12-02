@@ -337,6 +337,30 @@ export function versionChecks(appDir: string, add: AddCheck): void {
   }
 }
 
+function venvPythonCheck(appDir: string, cfg: PylairConfig, add: AddCheck): void {
+  const py = venvPython(appDir);
+  if (!existsSync(py)) return; // the separate venv check reports absence
+  const actual = probe(py, ["-c", "import sys;print('%d.%d'%sys.version_info[:2])"]);
+  if (!actual) {
+    add("venv python", false, `could not run ${py}`, {
+      file: py,
+      fix: `recreate it with \`uv sync --python ${cfg.pythonVersion}\``,
+    });
+    return;
+  }
+  add(
+    "venv python",
+    actual === cfg.pythonVersion,
+    actual === cfg.pythonVersion
+      ? `${actual} matches the bundled interpreter class`
+      : `venv uses ${actual}; the installer bundles ${cfg.pythonVersion}`,
+    {
+      file: "pyproject.toml",
+      fix: `run \`uv sync --python ${cfg.pythonVersion}\` so dev matches the bundled interpreter`,
+    },
+  );
+}
+
 export async function doctor(appDir: string): Promise<number> {
   const checks: Check[] = [];
   const add: AddCheck = (name, ok, detail, hint) => checks.push({ name, ok, detail, hint });
@@ -385,6 +409,7 @@ export async function doctor(appDir: string): Promise<number> {
         });
       }
       binaryChecks(appDir, cfg, add);
+      venvPythonCheck(appDir, cfg, add);
     } catch (e) {
       add("[tool.pylair] config", false, (e as Error).message, {
         file: "pyproject.toml",

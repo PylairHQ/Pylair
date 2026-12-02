@@ -136,6 +136,13 @@ Validation is strict: unknown keys, the wrong entry/cmd pairing, a
 with no `{port}` or that binds `0.0.0.0` passes but produces a
 `pylair doctor` / `dev` / `build` warning.
 
+`python-version` is both the interpreter class `pylair dev` selects for the
+project environment and the CPython class bundled into the installer. Fresh
+wrap scaffolds carry a matching `.python-version`; `pylair wrap --into` does
+not impose one on an existing project, where that file may already encode an
+intentional Python policy. `pylair doctor` reports a venv whose interpreter
+class differs from the bundled class.
+
 `{port}` inside `cmd` is replaced by the port the launcher picked, and
 `PYLAIR_PORT` is exported to the server either way. When the framework
 takes its port in Python code (NiceGUI, Dash), read `PYLAIR_PORT` from
