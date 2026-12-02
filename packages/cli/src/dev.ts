@@ -26,6 +26,10 @@ import { ensureDevResources, writeRuntimeFile } from "./wrapbuild.js";
 
 const isWin = platform() === "win32";
 
+export function uvSyncArgs(pythonVersion: string): string[] {
+  return ["sync", "--python", pythonVersion];
+}
+
 export function venvPython(appDir: string): string {
   const p = join(
     appDir,
@@ -358,7 +362,7 @@ export async function dev(opts: {
 
   // Sync so the venv exists before codegen/dev need the interpreter.
   try {
-    await ui.step("uv sync", (st) => runTool(ui, "uv", ["sync"], appDir, { step: st }));
+    await ui.step("uv sync", (st) => runTool(ui, "uv", uvSyncArgs(cfg.pythonVersion), appDir, { step: st }));
   } catch (e) {
     const m = (e as Error).message;
     throw new Error(

@@ -44,6 +44,7 @@ test("scaffolds a complete app skeleton", () => {
   const app = join(dir, "my-app");
   for (const f of [
     "pyproject.toml",
+    ".python-version",
     "requirements.txt",
     "package.json",
     "rust-toolchain.toml",
@@ -202,6 +203,25 @@ test("Rust floor, toolchain pin, and locked Tauri MSRV stay aligned", () => {
   }
 });
 
+test("templates and standalone examples pin the dev interpreter to the bundle class", () => {
+  for (const template of ["default", "wrap", "chat"]) {
+    const root = new URL(`../templates/${template}/`, import.meta.url);
+    assert.equal(readFileSync(new URL(".python-version", root), "utf8"), "3.12\n");
+    assert.match(
+      readFileSync(new URL("pyproject.toml.tmpl", root), "utf8"),
+      /^python-version = "3\.12"$/m,
+      `${template} .python-version and [tool.pylair] python-version diverged`,
+    );
+  }
+  const examples = fileURLToPath(new URL("../../../examples", import.meta.url));
+  const apps = readdirSync(join(examples, "learn"))
+    .filter((name) => /^\d\d-/.test(name))
+    .map((name) => join(examples, "learn", name));
+  apps.push(join(examples, "reference-app"));
+  for (const app of apps)
+    assert.equal(readFileSync(join(app, ".python-version"), "utf8"), "3.12\n", `${app} lost its interpreter pin`);
+});
+
 test("--local wires all three deps at the checkout", () => {
   const dir = mkdtempSync(join(tmpdir(), "create-pylair-"));
   const res = scaffold(["local-app", "--local", "/fake/repo"], dir);
@@ -265,6 +285,7 @@ test("--mode wrap --local scaffolds a wrap app with no React and no remote capab
   const app = join(dir, "w-app");
   for (const f of [
     "pyproject.toml",
+    ".python-version",
     "rust-toolchain.toml",
     "app/main.py",
     "ui/index.html",
@@ -356,6 +377,7 @@ test("--into adds the wrap shell to an existing project without overwriting anyt
   assert.ok(out.kept.includes("package.json"));
   assert.ok(out.written.includes("src-tauri/tauri.conf.json"));
   assert.ok(existsSync(join(dir, "rust-toolchain.toml")), "the added shell carries its rustup pin");
+  assert.ok(!existsSync(join(dir, ".python-version")), "--into must not impose a Python policy on an existing project");
   assert.equal(readFileSync(join(dir, "pyproject.toml"), "utf8"), "# mine\n");
   assert.equal(readFileSync(join(dir, "package.json"), "utf8"), "{}\n");
   assert.ok(!existsSync(join(dir, "app")), "no sample app in an existing project");

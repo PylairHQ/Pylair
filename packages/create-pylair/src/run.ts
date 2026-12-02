@@ -165,6 +165,7 @@ function into(argv: string[], io: RunIo, cwd: string): number {
     skip: (rel) =>
       rel === "app" ||
       rel === "pyproject.toml" ||
+      rel === ".python-version" ||
       rel === "requirements.txt" ||
       rel === "variants" ||
       rel.startsWith("variants/"),
