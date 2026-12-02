@@ -1,17 +1,17 @@
 # Handoff
 
-Last rewritten 2026-12-01 for the rc.41 train against `main` at
-`60b3131` (after PR 255). Current npm train: `0.1.0-rc.41`. The
+Last rewritten 2026-12-02 for the rc.42 train against `main` at
+`188e029` (after PR 259). Current npm train: `0.1.0-rc.42`. The
 "Where the tree is", release-order and standing-rules sections are
 current. Everything under "Train history" is historical evidence, not a
 statement of what is in flight.
 
 ## Where the tree is
 
-The rc.41 tuple: crate `0.1.0-rc.31` is live on crates.io (unchanged),
-`pylair` stays `0.1.0rc23` and `pylair-ollama` stays `0.1.0rc3` (PyPI
-skipped), `pylair-llamacpp` `0.1.0rc2` is live on PyPI (first publish),
-and the npm trio moves to `0.1.0-rc.41` on publish:
+The rc.42 tuple: crate `0.1.0-rc.31` is live on crates.io (unchanged),
+all three PyPI packages are unchanged (`pylair` `0.1.0rc23`,
+`pylair-ollama` `0.1.0rc3`, `pylair-llamacpp` `0.1.0rc2`), and the npm
+trio moves to `0.1.0-rc.42` on publish:
 
 | Registry package | Version this train |
 |---|---|
@@ -19,19 +19,17 @@ and the npm trio moves to `0.1.0-rc.41` on publish:
 | `pylair` on PyPI | `0.1.0rc23` (unchanged) |
 | `pylair-ollama` on PyPI | `0.1.0rc3` (unchanged) |
 | `pylair-llamacpp` on PyPI | `0.1.0rc2` (live) |
-| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.41` |
+| `@pylair/client`, `@pylair/cli` and `create-pylair` on npm | `0.1.0-rc.42` |
 
-The rc.41 train is in flight at this revision: `pylair-llamacpp`
-`0.1.0rc2` is live on PyPI and this is the pins PR. Remaining after it
-merges: pack-mode acceptance green on the commit, the npm trio publish
-under `--tag next`, then registry acceptance with `source=registry` and
-`expect_version 0.1.0-rc.41`. This is the train that opens
-`--template chat` in registry mode: compat.json gains the first
-`llamacpp` field, the gate flips from `--local`-only to published pins,
-and acceptance-registry gains a registry-mode chat leg asserting the
-installed `pylair-llamacpp` version. The next train starts from a clean
-`main`; bump, pins, publish and acceptance steps follow "Release order"
-below.
+The rc.42 train is in flight at this revision: the crate and PyPI pins
+are already live and this is the pins PR. Remaining after it merges:
+pack-mode acceptance green on the commit, the npm trio publish under
+`--tag next`, then registry acceptance with `source=registry` and
+`expect_version 0.1.0-rc.42`. This npm-only train carries the effective
+Rust floor checks from #257, Python dev/bundle parity from #258, and
+unpinned scaffold Rust toolchains from #259. The next train starts from
+a clean `main`; bump, pins, publish and acceptance steps follow
+"Release order" below.
 
 The standing rules do not move per train: humans dispatch every publish;
 agents stop at green CI and a prepared commit; scaffold pins, template
@@ -166,6 +164,16 @@ is expected red (it resolves the pins from the live registries).
   (`docs/security.md` section 7).
 
 ## Train history
+
+rc.42 train is in progress: npm-only train (PRs 257 to 259). The crate
+stays `0.1.0-rc.31`; `pylair`, `pylair-ollama` and `pylair-llamacpp`
+are unchanged. It ships effective rustup toolchain checks against the
+Rust 1.92 floor in doctor, `pylair dev` preflight and create-pylair
+(#257), dev/bundle Python version parity through `uv sync --python
+<python-version>`, scaffolded `.python-version` files and doctor venv
+detection (#258), and scaffolds that declare `rust-version = "1.92"`
+without pinning an exact rustup toolchain while the learning examples
+and reference app keep the 1.92.0 pin for reproducibility (#259).
 
 rc.41 train is in progress: npm-only train plus `pylair-llamacpp`
 `0.1.0rc2` (first PyPI publish, PRs 252 to 255). The crate stays
