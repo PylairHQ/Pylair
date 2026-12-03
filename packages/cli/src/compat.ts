@@ -6,7 +6,7 @@
  * exactly this file.
  *
  * Version numbers move independently across the three ecosystems (npm
- * 0.1.0-rc.41 pairs with crate 0.1.0-rc.31 and pylair 0.1.0rc23) - that
+ * 0.1.0-rc.42 pairs with crate 0.1.0-rc.31 and pylair 0.1.0rc23) - that
  * is expected, not skew. */
 
 import data from "./compat.json" with { type: "json" };

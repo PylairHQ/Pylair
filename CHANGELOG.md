@@ -6,6 +6,22 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
+## npm-v0.1.0-rc.42 (2026-12-02)
+
+### Changed
+
+- Doctor, `pylair dev` preflight and create-pylair check the effective
+  rustc version in the app directory against the Rust 1.92 floor, and say
+  clearly when rustup's selected toolchain is not installed (#257).
+  Scaffolds do not pin an exact Rust toolchain: they declare
+  `rust-version = "1.92"` so any newer stable Rust works, while the
+  learning examples and reference app pin 1.92.0 for reproducibility (#259).
+- `pylair dev` syncs with the same Python version the installer bundles
+  (`uv sync --python <python-version>`); new scaffolds ship
+  `.python-version`; doctor flags an existing venv on a different Python
+  version; `pylair wrap --into` leaves existing projects' Python choice
+  alone (#258).
+
 ## npm-v0.1.0-rc.41 (2026-12-01)
 
 ### Added
