@@ -101,8 +101,12 @@ cover the bundled CPython.
    tree is" section. `scripts/check-orientation-docs.mjs` enforces the
    README pins, the HANDOFF header version and the AGENTS workflow table
    in the always-on Action pins job.
-6. Dispatch `release-draft.yml` for the release tag; the owner reviews
-   and publishes the draft.
+6. Dispatch `release-draft.yml` for the release tag, then dispatch
+   `sbom.yml` for the same tag. The SBOM run attaches five CycloneDX
+   assets to the draft: `tauri-plugin-pylair.cdx.json`,
+   `npm-workspace.cdx.json`, `pylair.cdx.json`,
+   `pylair-ollama.cdx.json` and `pylair-llamacpp.cdx.json`. The owner
+   reviews and publishes the draft.
 7. Pack-mode acceptance CI green on that commit.
 8. npm trio under `--tag next`.
 9. Registry acceptance with `source=registry`. Its `learn examples

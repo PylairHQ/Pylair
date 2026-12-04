@@ -95,12 +95,37 @@ jobs:
           pnpm install --frozen-lockfile --ignore-scripts
           npx --yes @cyclonedx/cdxgen@12.9.0 -t pnpm -o sbom/npm-workspace.cdx.json .
 
-      - name: Python SBOMs — pylair + pylair-ollama (prod deps)
+      - name: Python SBOMs - pylair + pylair-ollama + pylair-llamacpp (prod deps)
         run: |
           uv export --project python/pylair --no-dev --no-hashes --no-emit-project -o /tmp/pylair-prod.txt
           uv export --project integrations/ollama --no-dev --no-hashes --no-emit-project -o /tmp/ollama-prod.txt
+          uv export --project integrations/llamacpp --frozen --no-dev --no-hashes --no-emit-project -o /tmp/llamacpp-prod.txt
+          # llamacpp develops against the in-repo pylair path source, which
+          # uv export must emit while frozen. Rewrite that one line to the
+          # locked registry version so the SBOM describes the published
+          # wheel's dependency set. This is a lock substitution, not a
+          # re-resolve.
+          pylair_version=$(awk '
+            $0 == "name = \"pylair\"" { in_pylair = 1; next }
+            in_pylair && /^version = "/ {
+              sub(/^version = "/, "")
+              sub(/"$/, "")
+              print
+              exit
+            }
+          ' integrations/llamacpp/uv.lock)
+          if [ -z "$pylair_version" ]; then
+            echo "could not read the locked pylair version from integrations/llamacpp/uv.lock"
+            exit 1
+          fi
+          sed -i "s|^\.\./\.\./python/pylair$|pylair==$pylair_version|" /tmp/llamacpp-prod.txt
+          if ! grep -qxF "pylair==$pylair_version" /tmp/llamacpp-prod.txt; then
+            echo "llamacpp export did not carry the expected local pylair path"
+            exit 1
+          fi
           uvx --from cyclonedx-bom==8.0.1 cyclonedx-py requirements /tmp/pylair-prod.txt -o sbom/pylair.cdx.json
           uvx --from cyclonedx-bom==8.0.1 cyclonedx-py requirements /tmp/ollama-prod.txt -o sbom/pylair-ollama.cdx.json
+          uvx --from cyclonedx-bom==8.0.1 cyclonedx-py requirements /tmp/llamacpp-prod.txt -o sbom/pylair-llamacpp.cdx.json
 
       # Upload via the resolved release id, deleting same-named assets
       # first (rerun-safe, matching --clobber semantics). Works for draft
