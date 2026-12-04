@@ -89,7 +89,7 @@ cover the bundled CPython.
    pin test is the tripwire. In the package-locks, the two `@pylair`
    entries move `version` and `resolved` only and carry no `integrity`:
    the correct hash cannot exist before the npm publish, and a hash
-   from a local pre-publish pack is worse than none (see step 8).
+   from a local pre-publish pack is worse than none (see step 7).
 4b. `pylair-llamacpp` joins the version surfaces once published: the
    optional `llamacpp` field in the current `compat.json` entry (its
    presence opens registry-mode chat scaffolding), the
@@ -101,11 +101,10 @@ cover the bundled CPython.
    tree is" section. `scripts/check-orientation-docs.mjs` enforces the
    README pins, the HANDOFF header version and the AGENTS workflow table
    in the always-on Action pins job.
-6. Dispatch `release-draft.yml` for the release tag; the owner reviews
-   and publishes the draft.
-7. Pack-mode acceptance CI green on that commit.
-8. npm trio under `--tag next`.
-9. Registry acceptance with `source=registry`. Its `learn examples
+6. Pack-mode acceptance CI green on that commit.
+7. npm trio under `--tag next`.
+8. Wait two minutes after the npm publish returns, then dispatch
+   registry acceptance with `source=registry`. Its `learn examples
    install (registry)` job runs a plain `npm ci` from each
    `examples/learn` step's committed lockfile against the live registry
    and typechecks; the post-publish proof that readers can install
@@ -128,6 +127,13 @@ cover the bundled CPython.
    `@pylair` entries each from `npm view @pylair/client@<ver>
    dist.integrity` and `npm view @pylair/cli@<ver> dist.integrity`,
    changing nothing else.
+9. Dispatch `release-draft.yml` for the release tag.
+10. Dispatch `sbom.yml` for the same tag. The SBOM run attaches five
+    CycloneDX assets to the draft: `tauri-plugin-pylair.cdx.json`,
+    `npm-workspace.cdx.json`, `pylair.cdx.json`,
+    `pylair-ollama.cdx.json` and `pylair-llamacpp.cdx.json`.
+11. The owner reviews and publishes the draft.
+12. Verify the release with the dispatcher's `release_status`.
 
 Between a pin-bump commit and the actual publishes, pack-mode acceptance
 is expected red (it resolves the pins from the live registries).

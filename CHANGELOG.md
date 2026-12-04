@@ -6,6 +6,12 @@ the npm trio (`@pylair/client`, `@pylair/cli`, `create-pylair`) each carry
 their own number. Entries below are keyed by the npm release tag, which is
 what the GitHub releases page publishes.
 
+## Unreleased
+
+### Added
+
+- `sbom.yml` also generates `pylair-llamacpp.cdx.json` from the locked `integrations/llamacpp` dependency set, so releases carry five CycloneDX SBOM assets.
+
 ## npm-v0.1.0-rc.42 (2026-12-02)
 
 ### Changed

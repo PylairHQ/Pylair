@@ -51,7 +51,7 @@ Naming lives in `product.json` — read it in tooling, never hard-code.
 | `release.yml` | Publishes `pylair`, `pylair-ollama` or `pylair-llamacpp` to PyPI by manual dispatch with OIDC trusted publishing. |
 | `release-draft.yml` | Creates a draft GitHub release for an existing npm-v* git tag by manual dispatch; never publishes - the owner reviews and publishes the draft. |
 | `publish-npm.yml` | Publishes the npm trio by manual dispatch under the `next` dist-tag with OIDC trusted publishing. |
-| `sbom.yml` | Generates CycloneDX SBOMs and attaches them to an existing GitHub release by manual dispatch. |
+| `sbom.yml` | Generates five CycloneDX SBOMs (Rust crate, npm workspace, `pylair`, `pylair-ollama` and `pylair-llamacpp`) and attaches them to an existing GitHub release by manual dispatch. |
 
 ## Toolchain (all pinned in-repo)
 
