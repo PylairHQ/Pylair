@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { runHdiutil } from "../dist/build/sign.js";
+import { hdiutilReal, runHdiutil } from "../dist/build/sign.js";
 
 /** A stubbed hdiutil: queued results per call, every call recorded. */
 function ops(results) {
@@ -33,6 +33,21 @@ describe("hdiutil retries only the transient lock errors", () => {
     assert.deepEqual(o.warns.length, 1);
     assert.match(o.warns[0], /retrying in 1s \(attempt 2\/5\)/);
     assert.deepEqual(o.sleeps, [1000]);
+  });
+
+  test("the production sleep blocks the real retry path for the first backoff", () => {
+    const o = {
+      ...hdiutilReal,
+      run: (() => {
+        let calls = 0;
+        return () => (++calls === 1 ? fail("hdiutil: create failed - Resource busy") : ok());
+      })(),
+      warn: () => {},
+    };
+    const start = performance.now();
+    runHdiutil(o, create);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed >= 900, `first retry returned after ${elapsed}ms; expected the real 1s backoff`);
   });
 
   test("transient every time: five attempts, backoff 1, 2, 4, 8 s, then the last error", () => {
