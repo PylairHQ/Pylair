@@ -33,13 +33,19 @@ export interface HdiutilOps {
   sleep: (ms: number) => void;
 }
 
-const hdiutilReal: HdiutilOps = {
+/** Block the build thread for `ms`. Exported so tests measure the same
+ * primitive the production hdiutil path uses, not a stubbed stopwatch. */
+export function blockingSleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export const hdiutilReal: HdiutilOps = {
   run: (args) => {
     const r = spawnSync("hdiutil", args, { encoding: "utf-8" });
     return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   },
   warn: (s) => ui.warn(s),
-  sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, ms),
+  sleep: blockingSleep,
 };
 
 /** Where `image` is mounted right now, per `hdiutil info`. */
