@@ -6,9 +6,9 @@ Pylair is a framework for Python developers who want to ship a real
 desktop application. It combines a Tauri shell, a managed and bundled
 CPython runtime, and a typed bridge so your web front end can call Python
 functions directly. If you have a Python app, an agent, a LangChain
-workflow or an Ollama integration, one command gives you a dev loop with
-a live window, and one more gives you native installers for Windows,
-macOS and Linux that work on machines with no Python installed.
+workflow, a local model or an Ollama integration, one command gives you a
+dev loop with a live window, and one more gives you native installers for
+Windows, macOS and Linux that work on machines with no Python installed.
 
 **Start here:** new to Pylair? Take the hands-on
 [learning path](docs/learn/README.md), beginning with
@@ -20,8 +20,8 @@ macOS and Linux that work on machines with no Python installed.
 so a fresh machine needs Node 22+, `uv` (it installs the pinned Python
 itself), Rust 1.92 or newer via rustup, and the platform's native
 toolchain. Install the block for your OS once — `npx pylair doctor`
-verifies the whole set any time, and both `npx create-pylair` and `npx pylair dev` name
-whatever is missing.
+verifies the whole set any time, and both `npx create-pylair` and
+`npx pylair dev` name whatever is missing.
 
 **Windows** (PowerShell):
 
@@ -61,8 +61,15 @@ uv sync
 npx pylair dev
 ```
 
-For a zero-prerequisite local chat app (bundled llama.cpp inference, no
-Ollama): `npx create-pylair my-chat --template chat`
+For a local chat app with bundled llama.cpp inference — no Ollama or
+model runtime to install, and no GPU requirement:
+
+```sh
+npx create-pylair@latest my-chat --template chat
+```
+
+The chat template's first run downloads the pinned Qwen2.5-1.5B-Instruct
+model (about 1.04 GB); after that, inference is local.
 
 The first `pylair dev` compiles the Rust/Tauri side from source, so
 expect a few minutes before the window appears; later runs reuse the
@@ -77,7 +84,33 @@ health and warm-pool status (dev builds only — see
 
 **Bridge mode** treats your Python functions as the app. Decorate them
 with `@expose`, call them from TypeScript with generated types, stream
-results and cancel them. The front end is an ordinary web app you own.
+results and cancel them. The front end is an ordinary web app you own:
+
+```python
+from collections.abc import AsyncIterator
+
+from pylair import expose
+
+
+@expose
+async def count(n: int = 5) -> AsyncIterator[int]:
+    for i in range(n):
+        yield i
+```
+
+```ts
+import { count } from "./api.generated";
+
+const controller = new AbortController();
+for await (const n of count(5, { signal: controller.signal })) {
+  // render n
+}
+```
+
+`pylair dev` and `pylair build` regenerate `src/api.generated.ts` from
+the Python signatures; the file is ephemeral and gitignored.
+`controller.abort()` cancels the stream; non-generator functions appear
+in the same generated module as typed promise-returning calls.
 
 **Wrap mode** turns an existing Python web app into the app. A Gradio,
 Streamlit, FastAPI, Flask, NiceGUI, Dash or Panel app serves on
@@ -97,26 +130,34 @@ limitations: [docs/wrap.md](docs/wrap.md).
 
 - **Typed bridge and codegen.** `@expose`d Python functions callable
   from TypeScript; `pylair codegen` emits the client surface from your
-  signatures ([docs/codegen.md](docs/codegen.md)).
+  signatures, including dataclasses, TypedDicts, Pydantic v2 models
+  when the app uses Pydantic, bytes, datetimes and exact big integers
+  ([docs/codegen.md](docs/codegen.md)).
 - **Streaming with backpressure.** Per-stream credit on the data lane,
   so a fast producer cannot outrun the front end.
 - **Cancellation with defined semantics.** Every execution mode's
   guarantee is specified and tested
   ([docs/cancellation.md](docs/cancellation.md)).
+- **Supervised runtime.** The Rust host spawns, monitors and restarts
+  Python with backoff and a crash-loop breaker; in-flight calls fail
+  with typed errors instead of hanging.
+- **Runtime health and app readiness.** `health()` exposes the
+  host-observed runtime snapshot, `@on_startup` hooks report component
+  readiness, `@expose(requires=…)` gates calls on it, and `onHealth` /
+  `onApp` fire when those states change.
+- **Warm isolated workers.** `@expose(worker=warm())` keeps a loaded
+  model resident in a persistent per-function pool instead of paying the
+  import on every call; POSIX cancels interrupt the call and keep the
+  worker ([docs/cancellation.md](docs/cancellation.md)).
 - **Per-function permissions.** Capabilities can restrict which
   functions a window may call.
 - **Per-window fairness.** One window cannot starve the others of queue,
   task, stream or worker capacity.
-- **Runtime health.** `health()` returns the host-observed snapshot and
-  `onHealth` fires when a liveness verdict changes.
-- **App readiness.** `@on_startup` hooks report `loading`/`ready`/
-  `failed` per component, `@expose(requires=…)` gates calls on them,
-  and `onApp` fires on phase changes.
-- **Warm isolated workers.** `@expose(worker=warm())` keeps a
-  loaded model resident in a persistent per-function pool — pay the
-  import once, call in microseconds; POSIX cancels interrupt the call
-  and keep the worker
-  ([docs/cancellation.md](docs/cancellation.md)).
+- **Local AI integrations.** `pylair-llamacpp` runs streaming chat,
+  completions and embeddings through sha256-pinned llama.cpp server
+  units — Vulkan with CPU fallback on Windows/Linux, Metal-capable on
+  Apple silicon and CPU on Intel macOS — while `pylair-ollama`
+  integrates an external Ollama install through the same bridge.
 - **Model downloads.** `pylair.models` fetches multi-GB models over
   https into the app data dir — sha256-verified, resumable,
   readiness-gated — with no Python or downloader for the user to
@@ -128,34 +169,70 @@ limitations: [docs/wrap.md](docs/wrap.md).
   ([docs/blobs.md](docs/blobs.md)).
 - **External binaries.** `pylair.binary`/`pylair.proc` ships declared,
   hash-verified executables (ffmpeg, llama-server) next to the runtime
-  and runs them under the bridge's ownership rules: a cancelled task's
-  whole sidecar tree dies before the cancel is reported
+  and runs them under the bridge's ownership rules: cancellation
+  invokes a tree kill on a task's sidecars before reporting, with the
+  platform-shaped escape cases listed below
   ([docs/binaries.md](docs/binaries.md)).
 - **Bundled CPython, native installers.** End users install nothing
   Python-related; `pylair build` produces Windows, macOS and Linux
   installers on clean machines.
-- **Ollama integration.** The optional `pylair-ollama` package rides the
-  normal bridge.
+- **Dev inspector and diagnostics.** The dev-only inspector shows live
+  calls, latency and runtime state. Diagnostics are recorded locally,
+  support bundles are created explicitly by the user or app, and nothing
+  uploads automatically ([docs/diagnostics.md](docs/diagnostics.md)).
+- **Optional auto-update.** Signed updates can be checked, downloaded
+  and installed with a readiness-gated rollback watchdog
+  ([docs/updates.md](docs/updates.md)).
+
+## Packaging and signing
+
+`pylair build` bundles a pinned python-build-standalone CPython, the
+Python dependency set exported from `uv.lock` (with `requirements.txt`
+as the documented fallback), your app source and precompiled bytecode
+into a Tauri installer. It builds for the host platform only;
+cross-compiling is out of scope, so build once on each OS and
+architecture you ship.
+
+A first build downloads the bundled Python runtime and Tauri's installer
+toolchain (WiX/NSIS on Windows, the AppImage runtime on Linux) from
+GitHub, so it needs network access once; later builds reuse the caches.
+
+Installers produced by `pylair build` are **unsigned** unless you
+configure code signing: expect Gatekeeper (macOS) and SmartScreen
+(Windows) warnings on unsigned builds. On macOS the bundle is still
+ad-hoc signed so the whole `.app` is self-consistent, but ad-hoc signing
+is not Developer ID trust: a downloaded build still needs right-click →
+**Open**, or `xattr -dr com.apple.quarantine <app>`.
+`TAURI_SIGNING_PRIVATE_KEY` signs update artifacts only; it does not sign
+the app itself. See [docs/build.md](docs/build.md#signing).
 
 ## Status
 
-Release candidate. `pylair` and `pylair-ollama` are on PyPI,
-`tauri-plugin-pylair` is on crates.io, and `@pylair/client`,
+Release candidate. `pylair`, `pylair-ollama` and `pylair-llamacpp` are
+on PyPI, `tauri-plugin-pylair` is on crates.io, and `@pylair/client`,
 `@pylair/cli` and `create-pylair` are on npm.
 
 Install RCs with **exact pins**, not `--pre`:
 
 ```sh
-pip install pylair==0.1.0rc23 pylair-ollama==0.1.0rc3
+pip install pylair==0.1.0rc23
+# optional integrations:
+pip install pylair-ollama==0.1.0rc3 pylair-llamacpp==0.1.0rc2
 ```
 
 `--pre` opts *every* package in the install into prereleases. It can
 pull your dependencies into unstable versions and break for reasons
-unrelated to this project. Exact pins avoid that.
+unrelated to this project. Exact pins avoid that. On npm, `latest`
+currently tracks the newest RC; pin an exact version when reproducibility
+matters.
 
 Each package versions independently across registries: the numbers
 won't match (`pylair` at `0.1.0rc23`, npm packages at `0.1.0-rc.42`, the
-crate at `0.1.0-rc.31`). Check each registry for its latest RC.
+crate at `0.1.0-rc.31`; `pylair-ollama` is `0.1.0rc3` and
+`pylair-llamacpp` is `0.1.0rc2`). Together they form one compatible
+set; mixing versions across release trains is not supported. New
+scaffolds pin the set, and `npx pylair upgrade --check` in an existing
+app prints the exact edits.
 
 ## Debugging
 
@@ -175,22 +252,24 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   carry `.details`: `{path, expected, received}` entries like
   `args.items[2].name`, with `expected` as the annotated type and
   `received` as the JSON type only (never the value).
+- **Installed apps leave local evidence.** Diagnostics record
+  lifecycle, health, stderr and update evidence without uploading
+  anything; a user-created support bundle can be read offline with
+  `pylair diagnostics show` ([docs/diagnostics.md](docs/diagnostics.md)).
 - Use `isCancelled(e)` instead of comparing error codes by hand —
   cancellation is normal control flow, not a failure worth reporting.
 
 ## Documentation
 
-- [docs/](docs/): the index of guides and specs, including the
-  [protocol spec](docs/protocol-v1.md),
+- Start here: the [learning path](docs/learn/README.md),
+  [wrap guide](docs/wrap.md) and [packaging guide](docs/build.md).
+- Bridge references: the [protocol spec](docs/protocol-v1.md),
   [cancellation semantics](docs/cancellation.md),
-  [codegen](docs/codegen.md), [packaging and installers](docs/build.md)
-  and the [wrap guide](docs/wrap.md).
-- Diagnostics and support bundles: [docs/diagnostics.md](docs/diagnostics.md)
-  - local-only evidence, explicit permissions, no automatic upload.
-- Auto-update: [docs/updates.md](docs/updates.md) — signed updates with a
-  readiness-gated rollback watchdog (decision 0011).
-- Upgrading an app to a newer RC: [docs/upgrading.md](docs/upgrading.md)
-  — `pylair upgrade --check` prints the exact edits, offline.
+  [codegen](docs/codegen.md), [model downloads](docs/models.md),
+  [Blob payloads](docs/blobs.md) and [external binaries](docs/binaries.md).
+- Operations: the [dev inspector](docs/inspector.md),
+  [diagnostics](docs/diagnostics.md), [auto-update](docs/updates.md),
+  [upgrading](docs/upgrading.md) and [performance](docs/performance.md).
 - Security model: [docs/security.md](docs/security.md); reporting a
   vulnerability: [SECURITY.md](SECURITY.md).
 - Design history: [docs/decisions/](docs/decisions/).
@@ -205,6 +284,10 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   ([docs/security.md](docs/security.md)). Function names stay visible
   via `pylair://exposes`. Task control is owner-scoped: only the owning
   window can cancel its task or grant it stream credit.
+- **Python is not sandboxed.** Exposed functions and their dependencies
+  run with the app's normal user privileges. Pylair boundaries control
+  what the webview can invoke and protect the host; they do not isolate
+  Python from the filesystem, network or environment.
 - **Inline sync functions can't be interrupted.** A non-isolated sync
   `def` keeps running after cancel; mark long-running work
   `@expose(isolated=True)` ([docs/cancellation.md](docs/cancellation.md)).
@@ -214,19 +297,25 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   and `loop_stall_kill` can make stalls fatal but is off by default
   (legitimate loads can stall the loop for minutes).
 - **macOS is CI-tested only.** Windows and Linux are the hand-verified
-  platforms. macOS builds, ad-hoc signs and passes the same suite, but
-  no maintainer runs it day to day.
-- **A wedged runtime can survive an abrupt host kill on macOS.** macOS
-  has no parent-death signal; Linux `PR_SET_PDEATHSIG` and Windows Job
-  Objects cover that case.
+  platforms. macOS builds, ad-hoc signs and passes its CI acceptance
+  coverage, but no maintainer runs it day to day.
+- **Abrupt host kills have narrow residuals.** macOS has no parent-death
+  signal, so a runtime wedged in native code can survive an abrupt host
+  kill there. On Windows the runtime is created suspended and then
+  assigned to its Job Object; if the host dies in the microseconds
+  between those steps, the inert suspended runtime can remain. Linux
+  uses `PR_SET_PDEATHSIG` and process-group kills.
 - **`isolated=True` respawns a worker per call.** Fine for short calls;
   `worker=warm(pool=N)` keeps a persistent per-function
   pool instead — on POSIX a cancel interrupts the call first and a
   surviving worker serves the next call; Windows is kill-only
   (CTRL_BREAK cannot reach a console-less worker)
   (see docs/cancellation.md).
-- **Worker kill covers the worker's process group.** A descendant that
-  deliberately detaches (`setsid`, a new process group) escapes it.
+- **Process-tree kills have platform-shaped gaps.** On POSIX, a
+  descendant that deliberately detaches (`setsid`, a new process group)
+  escapes process-group kills. On Windows, `taskkill /T` follows live
+  parent links, so a grandchild whose own parent already exited can
+  escape a cancellation tree kill.
 - **Ints beyond ±2^53 need `pylair.BigInt`.** Plain `int` results past
   the JS safe range fail the call with a clear error; annotate or
   return `pylair.BigInt` for exact big integers — they cross as
@@ -234,15 +323,25 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   (requires matching pylair + @pylair/client versions).
 - **Broadcast events are readable by every webview.** Call and stream
   data travels on a per-call channel bound to the invoking webview, but
-  `pylair://state` and `pylair://exposes` are broadcast; `pylair://stderr`
-  is opt-in per window (`Builder::stderr_delivery`, default `["main"]`).
+  `pylair://state` and `pylair://exposes` are broadcast. `pylair://stderr`
+  delivery is opt-in per window (`Builder::stderr_delivery`, default
+  `["main"]`), though a deliberate `Any`-target listener can still
+  receive what is emitted.
 - **Health and readiness are observable only.** `health()` is a snapshot
   and `health().app` reports what the app declared; neither can steer the
   runtime, and a pre-readiness host or package reports `app: null`.
 - **Resource limits bound the runtime, with per-window fairness.**
   Concurrent tasks, streams, queued commands and workers are capped and
   split per live window; over-share calls get `LIMIT_EXCEEDED`
-  (`data.limit = "window_share"`). `PYLAIR_MAX_*` env vars tune the caps.
+  (`data.limit = "window_share"`). The total stream-byte buffer remains
+  a global backstop. `PYLAIR_MAX_*` env vars tune the caps.
+- **Installers do not cross-compile.** Native wheels and Tauri both
+  require a host-native build; run `pylair build` on each target OS.
+- **Wrap `command` mode cannot force loopback.** The Gradio and
+  Streamlit adapters pin `127.0.0.1`, but a custom command that binds
+  `0.0.0.0` is reachable from the network. Even a loopback server is
+  reachable by other local processes and pages in the user's browser, as
+  with running the framework directly.
 
 ## Layout
 
@@ -251,35 +350,26 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
 | `crates/tauri-plugin-pylair` | Rust plugin: supervisor, IPC, permissions |
 | `packages/client` | `@pylair/client`: typed calls, streams, cancellation |
 | `packages/cli` | `pylair` CLI: dev, build, doctor, codegen |
-| `packages/create-pylair` | project scaffolder + `templates/` shipped in its tarball |
+| `packages/create-pylair` | project scaffolder + default/chat/wrap templates |
 | `python/pylair` | Python runtime: `@expose`, protocol server, tasks |
-| `integrations/` | optional: ollama, fastapi |
+| `integrations/` | optional `pylair-ollama` / `pylair-llamacpp`; `fastapi/` placeholder |
 | `examples/reference-app` | the real acceptance app |
+| `examples/learn` | complete app state after each learning-path guide |
 | `docs/` | specs, guides and `decisions/`; `docs/maintainers/` for maintainer docs |
 | `product.json` | single source of truth for naming |
 
 ## Milestones
 
-`M0` packaging spike → `M1` supervisor/protocol → `M2` typed bridge →
-`M3` streaming/cancellation → `M4` CLI/scaffolder → `M5` Ollama
-integration → `M6` reference app + RC. The full brief lives at
-[docs/maintainers/PROJECT_BRIEF.md](docs/maintainers/PROJECT_BRIEF.md).
+The original v0.1 path ran `M0` packaging spike → `M1`
+supervisor/protocol → `M2` typed bridge → `M3` streaming/cancellation →
+`M4` CLI/scaffolder → `M5` Ollama integration → `M6` reference app + RC.
+The project is now in release-candidate hardening. The full brief lives
+at [docs/maintainers/PROJECT_BRIEF.md](docs/maintainers/PROJECT_BRIEF.md).
 
 ## License
 
 Dual-licensed under MIT or Apache-2.0. Pick whichever fits your project.
 See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
-
-Installers produced by `pylair build` are **unsigned** unless you configure
-code signing: expect Gatekeeper (macOS) and SmartScreen (Windows)
-warnings on unsigned builds. On macOS the bundle is ad-hoc signed only:
-to open a downloaded build, right-click the app and choose **Open**, or
-run `xattr -dr com.apple.quarantine <app>`. This route is documented from
-the security model; it has not been verified on a physical Mac yet.
-A first build downloads the bundled Python
-runtime and Tauri's installer toolchain (WiX/NSIS on Windows) from
-GitHub, so it needs network access once; later builds reuse the caches.
-See [docs/build.md](docs/build.md).
 
 Pylair builds on [Tauri](https://tauri.app) but is not affiliated with or
 endorsed by the Tauri project. Apps it produces bundle third-party
