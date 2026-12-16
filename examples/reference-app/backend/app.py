@@ -534,7 +534,14 @@ def _orphan_pid_alive(pid: int) -> bool:
     """Correct liveness probe on both platforms. Windows has no signal 0:
     os.kill(pid, 0) does not raise reliably while any handle to the
     process object is still open, so the probe reads the real exit code -
-    STILL_ACTIVE is the only state that means alive."""
+    STILL_ACTIVE is the only state that means alive.
+
+    POSIX residual: os.kill(pid, 0) cannot distinguish a zombie, and the
+    orphan grandchild is reaped by init asynchronously after it dies -
+    so a verdict read landing in that narrow window can read a dead
+    grandchild as alive and false-FAIL. It can never false-PASS (a live
+    orphan is never a zombie), so the check's direction of error is the
+    visible, retryable kind."""
     if sys.platform == "win32":
         import ctypes
         import ctypes.wintypes as wt

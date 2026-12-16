@@ -987,6 +987,21 @@ def orphan_tree_worker(workdir: str) -> str:
     return "never"
 
 
+@expose(worker={"mode": "warm"})
+def orphan_tree_warm(workdir: str) -> str:
+    """The same orphan shape through the warm-pool spawn path, which has
+    distinct creation flags (CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED)
+    and its own attach integration in _spawn_warm - coverage the isolated
+    worker test cannot give it."""
+    import subprocess
+
+    _, mid_py = _write_orphan_tree_scripts(workdir)
+    p = subprocess.Popen([sys.executable, mid_py])
+    p.wait()
+    time.sleep(600)
+    return "never"
+
+
 def _write_sleeper(workdir: str) -> str:
     sleeper = os.path.join(workdir, "sleeper.py")
     with open(sleeper, "w") as f:

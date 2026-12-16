@@ -143,7 +143,11 @@ def runtime():
 def pid_alive(pid: int) -> bool:
     """Correct cross-platform liveness probe.
 
-    POSIX: os.kill(pid, 0) raises for the dead. Windows has no signal 0:
+    POSIX: os.kill(pid, 0) raises for the dead - with one caveat: a
+    zombie still answers it. A zombie is never alive-but-misread (the
+    direction that would hide a leak), only dead-but-misread, and the
+    death-wait polling in the tests absorbs init's asynchronous reap
+    window. Windows has no signal 0:
     os.kill(pid, 0) does not raise reliably while any handle to the
     process object is still open (the object outlives the process), so
     the probe reads the real exit code instead - STILL_ACTIVE is the
