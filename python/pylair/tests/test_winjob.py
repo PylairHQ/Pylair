@@ -1,11 +1,13 @@
 """pylair._winjob: job-object primitives, the spawn-attach contract,
 degradation under fault injection, and handle hygiene (decision 0017).
 
-The primitive tests are Windows-only real tests, mirroring
-test_kill_worker.py's pattern - there is no way to fake a kernel job
-object. The degradation path is platform-shaped behavior and is proven
-through the wire harness with the fault seams, so it runs wherever the
-fallback chain runs - and on Windows it proves both layers at once.
+Every test in this file is Windows-only, mirroring test_kill_worker.py's
+pattern - there is no way to fake a kernel job object, and the fault
+seams are inert off Windows by design: PYLAIR_WINJOB_FAULT and
+PYLAIR_WINJOB_DISABLE only gate job-object behavior, which does not
+exist on POSIX, so a degradation-log assertion could never fire there.
+Ordinary POSIX process-group tree kills are already covered unskipped
+by test_proc.py's cancel tests.
 """
 
 from __future__ import annotations
@@ -248,8 +250,14 @@ def test_attach_failure_assign_still_resumes(monkeypatch):
 
 
 # ---- degradation through the wire (fault-injected fallback) -----------------
+# Both tests here are Windows-only deliberately: the fault and disable
+# seams gate job-object behavior, which does not exist on POSIX - the
+# degradation log line can never be emitted there, and the disable
+# hatch is a no-op, so an ungated test would either fail (the log
+# assertion) or pass vacuously without exercising anything.
 
 
+@win32_only
 def test_faulted_jobs_cancel_still_kills_tree(tmp_path):
     """With job creation faulted out, the spawn must succeed anyway and
     the cancel must still kill through the taskkill fallback - a normal
@@ -302,6 +310,7 @@ def test_faulted_jobs_cancel_still_kills_tree(tmp_path):
         assert total == 1, f"degradation logged {total} times, want exactly 1"
 
 
+@win32_only
 def test_disabled_jobs_cancel_still_kills_tree(tmp_path):
     """The escape hatch: PYLAIR_WINJOB_DISABLE=1 means no CREATE_SUSPENDED,
     no jobs, the exact pre-0017 behavior - and ordinary tree kills still
@@ -345,14 +354,13 @@ def test_disabled_jobs_cancel_still_kills_tree(tmp_path):
                     )
 
 
+@win32_only
 def test_nested_runtime_inside_outer_job_orphan_cancel(tmp_path):
     """The production topology: the runtime itself sits inside the
     supervisor's Job Object, so a sidecar's job is NESTED. Windows 8+
     supports nesting, but this test is what proves the real arrangement
     end to end - a nested-assignment failure would degrade to taskkill
     and the orphan would survive, turning this test red."""
-    if sys.platform != "win32":
-        pytest.skip("job objects are Windows-only")
     import ctypes
     import ctypes.wintypes as wt
 
