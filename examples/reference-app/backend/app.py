@@ -515,3 +515,108 @@ async def binaries_selftest_unit() -> dict:
             lines.append(line)
     rc = await proc.wait()
     return {"rc": rc, "stdout": "".join(lines)}
+
+
+# Orphan-tree cancellation self-test (decision 0017): the installed-app
+# proof that a cancelled sidecar tree dies whole even when the
+# grandchild's parent link is already dead - the shape taskkill /T could
+# not walk on Windows before per-spawn Job Objects. `orphan_tree` spawns
+# root -> middle -> grandchild where the middle exits immediately, then
+# parks until the self-test cancels it; `orphan_tree_state` is the
+# liveness witness, read before the cancel (the orphan state must be
+# armed) and after the terminal (the orphan must be dead). Presence arms
+# the self-test's cancel-orphan-tree check, same gate as the other
+# fixtures.
+_orphan: dict = {"dir": None}
+
+
+def _orphan_pid_alive(pid: int) -> bool:
+    """Correct liveness probe on both platforms. Windows has no signal 0:
+    os.kill(pid, 0) does not raise reliably while any handle to the
+    process object is still open, so the probe reads the real exit code -
+    STILL_ACTIVE is the only state that means alive."""
+    if sys.platform == "win32":
+        import ctypes
+        import ctypes.wintypes as wt
+
+        k32 = ctypes.windll.kernel32
+        proc = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not proc:
+            return False
+        code = wt.DWORD(0)
+        ok = k32.GetExitCodeProcess(proc, ctypes.byref(code))
+        k32.CloseHandle(proc)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _orphan_write_scripts(workdir: str) -> str:
+    """root sleeps forever; middle spawns the grandchild and EXITS -
+    orphaning it, so its only parent link is dead at cancel time."""
+    gc_py = os.path.join(workdir, "ot_gc.py")
+    mid_py = os.path.join(workdir, "ot_mid.py")
+    root_py = os.path.join(workdir, "ot_root.py")
+    with open(gc_py, "w") as f:
+        f.write(
+            "import os, time\n"
+            f"open({os.path.join(workdir, 'ot-gc.pid')!r}, 'w').write(str(os.getpid()))\n"
+            "time.sleep(600)\n"
+        )
+    with open(mid_py, "w") as f:
+        f.write(
+            "import os, subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, {gc_py!r}])\n"
+            f"open({os.path.join(workdir, 'ot-mid.pid')!r}, 'w').write(str(os.getpid()))\n"
+        )
+    with open(root_py, "w") as f:
+        f.write(
+            "import os, subprocess, sys, time\n"
+            f"p = subprocess.Popen([sys.executable, {mid_py!r}])\n"
+            f"open({os.path.join(workdir, 'ot-root.pid')!r}, 'w').write(str(os.getpid()))\n"
+            # Reap the middle: an unreaped POSIX zombie still answers
+            # os.kill(pid, 0), so the death witness would read it alive
+            # forever. Reaping changes nothing about the tree shape -
+            # the grandchild's parent link is dead either way.
+            "p.wait()\n"
+            "time.sleep(600)\n"
+        )
+    return root_py
+
+
+@expose
+async def orphan_tree() -> None:
+    """Spawn the orphaning tree as a registered sidecar, then park - only
+    the self-test's cancel ends this task, so the terminal ordering proves
+    the tree kill completed first."""
+    import tempfile
+
+    workdir = tempfile.mkdtemp(prefix="pylair-orphan-")
+    _orphan["dir"] = workdir
+    root_py = _orphan_write_scripts(workdir)
+    import pylair
+
+    await pylair.proc.spawn(sys.executable, root_py)
+    await asyncio.Event().wait()
+
+
+@expose
+def orphan_tree_state() -> dict:
+    """The liveness witness: pids and alive/dead per tree level. None for
+    a level whose pidfile has not appeared yet - the self-test polls for
+    the armed state (middle dead, grandchild alive) before cancelling."""
+    out: dict = {"dir": _orphan["dir"]}
+    for level in ("root", "mid", "gc"):
+        pid = None
+        if _orphan["dir"]:
+            try:
+                with open(os.path.join(_orphan["dir"], f"ot-{level}.pid")) as f:
+                    pid = int(f.read().strip())
+            except (OSError, ValueError):
+                pid = None
+        out[level] = pid
+        out[f"{level}_alive"] = None if pid is None else _orphan_pid_alive(pid)
+    return out

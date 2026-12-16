@@ -181,6 +181,12 @@ function runtimeBridge(denyProbe = { viaCall: DENIED, viaRaw: DENIED }, fixture 
   // second skip path. blobVerdict is what win-b recorded through
   // selftest_blob_outcome/selftest_blob_verdict.
   const { blob = "ok", blobVerdict = "refused:403" } = opts;
+  // Orphan-tree cancellation (0017): "ok" — the fixtures answer and
+  // the tree dies on cancel; "missing" — FUNCTION_NOT_FOUND (-32601),
+  // the skip path for a pylair that predates the fixture; "leak" —
+  // the grandchild is still alive after the cancel settle: the verdict
+  // must FAIL, never skip or pass.
+  const { orphan = "ok" } = opts;
   // CI appends the fixture only when pylair >= rc14 AND the crate >=
   // rc.22 passes PYLAIR_APP_DATA_DIR — and that crate always carries
   // python_health + the app block. A runtime whose health/app blocks
@@ -198,6 +204,8 @@ function runtimeBridge(denyProbe = { viaCall: DENIED, viaRaw: DENIED }, fixture 
   let bSeen = 0;
   let healthCalls = 0;
   let warmPid = 4242;
+  let orphanStarted = false;
+  let orphanCancelled = false;
   const warmSleeps = new Set();
   const later = (f) => setTimeout(f, 0);
   const CELL = { in_use: 0, ceiling: 3, cap: 4 };
@@ -446,6 +454,40 @@ function runtimeBridge(denyProbe = { viaCall: DENIED, viaRaw: DENIED }, fixture 
           });
         } else if (fnName === "binaries_selftest_unit") {
           onEvent({ task, done: true, result: { rc: 0, stdout: "unit-library-answer" } });
+        } else if (fnName === "orphan_tree") {
+          if (orphan === "missing") {
+            onEvent({ task, done: true, error: { code: -32601, message: "no such function" } });
+          } else {
+            orphanStarted = true;
+            // Parks until cancelled, exactly like the real fixture.
+            cancelHooks.set(task, () =>
+              later(() => {
+                orphanCancelled = true;
+                onEvent({ task, done: true, error: { code: -32010, message: "cancelled" } });
+              }),
+            );
+          }
+        } else if (fnName === "orphan_tree_state") {
+          if (orphan === "missing") {
+            onEvent({ task, done: true, error: { code: -32601, message: "no such function" } });
+          } else if (!orphanStarted) {
+            onEvent({ task, done: true, result: {} });
+          } else if (orphanCancelled) {
+            // The verdict read: root and orphan dead in the honest run;
+            // "leak" keeps the grandchild alive - the check must fail.
+            onEvent({
+              task,
+              done: true,
+              result: { mid_alive: false, gc_alive: orphan === "leak", root_alive: false },
+            });
+          } else {
+            // Armed: middle dead, grandchild alive, root alive.
+            onEvent({
+              task,
+              done: true,
+              result: { mid_alive: false, gc_alive: true, root_alive: true },
+            });
+          }
         } else if (fnName === "add") {
           onEvent({ task, done: true, result: input.a + input.b });
         } else if (fnName === "count" && input.n === 25) {
@@ -505,6 +547,7 @@ test("flag set, real dist: dispatches to the owner role and reports its verdict"
     "stream-order",
     "call",
     "cancel",
+    "cancel-orphan-tree",
     "window-fairness",
     "health",
     "support-bundle",
@@ -583,6 +626,42 @@ test("flag set: a pylair without the model manager skips models, never fails", {
   const { ok, checks } = b.calls.find((c) => c.cmd === REPORT).args.result;
   assert.equal(ok, true, JSON.stringify(checks));
   assert.match(checks["models"], /^skipped: /);
+});
+
+test("flag set: a pylair without the orphan fixture skips cancel-orphan-tree, never fails", { timeout: 20_000 }, async () => {
+  const m = await import(pathToFileURL(join(dist, "index.js")).href);
+  const b = runtimeBridge({ viaCall: DENIED, viaRaw: DENIED }, true, {
+    orphan: "missing",
+  });
+  m.setBridge(b);
+  setFlag(true);
+  try {
+    await m.maybeSelfTest();
+  } finally {
+    setFlag(false);
+    m.setBridge(null);
+  }
+  const { ok, checks } = b.calls.find((c) => c.cmd === REPORT).args.result;
+  assert.equal(ok, true, JSON.stringify(checks));
+  assert.match(checks["cancel-orphan-tree"], /^skipped: /);
+});
+
+test("flag set: a surviving orphan grandchild fails cancel-orphan-tree", { timeout: 20_000 }, async () => {
+  const m = await import(pathToFileURL(join(dist, "index.js")).href);
+  const b = runtimeBridge({ viaCall: DENIED, viaRaw: DENIED }, true, {
+    orphan: "leak",
+  });
+  m.setBridge(b);
+  setFlag(true);
+  try {
+    await m.maybeSelfTest();
+  } finally {
+    setFlag(false);
+    m.setBridge(null);
+  }
+  const { ok, checks } = b.calls.find((c) => c.cmd === REPORT).args.result;
+  assert.equal(ok, false, JSON.stringify(checks));
+  assert.match(checks["cancel-orphan-tree"], /orphan grandchild survived/);
 });
 
 test("flag set: a second server hit fails models — the fast path is mandatory", { timeout: 20_000 }, async () => {

@@ -216,6 +216,64 @@ async function selfTestOwner(spec: SelfTestSpec): Promise<void> {
     if (code !== -32010) throw new Error(`expected TASK_CANCELLED, got ${String(code)} after ${seen} chunks`);
     if (seen >= 100) throw new Error(`producer kept running (${seen} chunks)`);
   });
+  // Orphan-tree cancellation (decision 0017): the backend spawns a
+  // sidecar tree whose middle EXITS after spawning the grandchild, so
+  // the grandchild's only parent link is dead at cancel time - the
+  // shape taskkill /T could not walk on Windows. The kill completes
+  // before the terminal frame, so once the cancelled call settles the
+  // orphan must already be dead, on every platform. The fixture lives
+  // in the backend (orphan_tree/orphan_tree_state): its absence means
+  // the resolved app predates it — a skip, never a failure.
+  interface OrphanState {
+    mid_alive?: boolean | null;
+    gc_alive?: boolean | null;
+    root_alive?: boolean | null;
+  }
+  let orphanArmed = true;
+  await run("cancel-orphan-tree", async () => {
+    try {
+      await within(call<OrphanState>("orphan_tree_state", {}), 15_000, "orphan probe");
+    } catch (e) {
+      if (e instanceof PythonError && e.code === -32601) {
+        orphanArmed = false;
+        return;
+      }
+      throw e;
+    }
+    const ac = new AbortController();
+    const settled = call("orphan_tree", {}, { signal: ac.signal }).then(
+      () => "completed" as const,
+      (e: unknown) => e,
+    );
+    // Arm the orphan state: the middle must be DEAD and the grandchild
+    // alive before the cancel, or the check proves nothing about
+    // dead-link trees.
+    let armedState: OrphanState | undefined;
+    for (let i = 0; i < 120; i++) {
+      const st = await within(call<OrphanState>("orphan_tree_state", {}), 15_000, "orphan state");
+      if (st.mid_alive === false && st.gc_alive === true && st.root_alive === true) {
+        armedState = st;
+        break;
+      }
+      await sleep(250);
+    }
+    if (!armedState)
+      throw new Error("orphan tree never armed (middle alive or grandchild missing)");
+    ac.abort();
+    const outcome = await within(settled, 30_000, "orphan cancel settle");
+    if (!(outcome instanceof PythonError) || outcome.code !== -32010)
+      throw new Error(`expected TASK_CANCELLED, got ${String(outcome)}`);
+    // The terminal was sent after the tree kill completed: death is
+    // asserted here without any grace poll — a live orphan at this point
+    // is a contract violation, not a timing artifact.
+    const verdict = await within(call<OrphanState>("orphan_tree_state", {}), 15_000, "orphan verdict");
+    if (verdict.root_alive !== false)
+      throw new Error(`sidecar root survived the cancel (state=${JSON.stringify(verdict)})`);
+    if (verdict.gc_alive !== false)
+      throw new Error(`orphan grandchild survived the cancel (state=${JSON.stringify(verdict)})`);
+  });
+  if (!orphanArmed && checks["cancel-orphan-tree"] === "ok")
+    checks["cancel-orphan-tree"] = "skipped: backend has no orphan_tree fixture";
   // Per-window fairness (docs/decisions/0005): with main and win-b both
   // live, main floods `hold` calls until the host refuses — and the
   // refusal must be main's SHARE (window_share naming "main"), never the
