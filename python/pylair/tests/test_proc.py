@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import pylair
-from conftest import Runtime
+from conftest import Runtime, pid_alive
 from pylair import _protocol as proto
 from pylair import proc as proc_mod
 
@@ -40,11 +40,10 @@ def _reset_binary_cache():
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    # Delegates to the conftest probe: os.kill(pid, 0) is not a reliable
+    # death witness on Windows (the process object outlives the process
+    # while any handle is open), so the probe reads the real exit code.
+    return pid_alive(pid)
 
 
 def _wait_file(path: Path, timeout: float = 15.0) -> str:
@@ -245,6 +244,39 @@ def test_cancel_kills_tree_including_grandchild(runtime, tmp_path):
     # on starved machines, but on a healthy machine this is instant.
     _wait_dead(child_pid)
     _wait_dead(gc_pid)
+
+
+def test_cancel_kills_orphaned_grandchild(runtime, tmp_path):
+    """The orphan shape behind the documented Windows gap: root (the
+    sidecar) stays alive, but the middle spawns the grandchild and exits
+    BEFORE the cancel, so the grandchild's only parent link is dead.
+    taskkill /T cannot walk a dead link - the orphan survives on Windows
+    without Job Object containment. POSIX killpg has no such gap: the
+    orphan never leaves the victim's process group. The terminal frame
+    is only sent after the kill completes, so death is deterministic."""
+    runtime.recv()
+    runtime.send(
+        call(1, "proc_orphan_tree_sleep", task=1, input={"workdir": str(tmp_path)})
+    )
+    root_pid = int(_wait_file(tmp_path / "ot-root.pid"))
+    mid_pid = int(_wait_file(tmp_path / "ot-mid.pid"))
+    gc_pid = int(_wait_file(tmp_path / "ot-gc.pid"))
+    # The orphan state is the precondition: the middle must be DEAD before
+    # the cancel, or the test proves nothing about dead-link trees.
+    _wait_dead(mid_pid)
+    assert pid_alive(root_pid) and pid_alive(gc_pid)
+    try:
+        runtime.send(
+            {"jsonrpc": "2.0", "id": 2, "method": "cancel", "params": {"task": 1}}
+        )
+        terminal = runtime.recv_until(lambda m: m.get("id") == 1)
+        assert terminal["error"]["code"] == proto.TASK_CANCELLED
+        _wait_dead(root_pid)
+        _wait_dead(gc_pid)
+    finally:
+        # A red run leaks the orphan by definition - never leave it behind.
+        _cleanup_pid(gc_pid)
+        _cleanup_pid(root_pid)
 
 
 def _cleanup_pid(pid: int) -> None:

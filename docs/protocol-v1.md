@@ -639,9 +639,14 @@ platform:
   kills everything in the job. The runtime is created suspended
   (`CREATE_SUSPENDED`), assigned to the job, and only then resumed, so
   it executes no instruction (and spawns no descendant) outside the job;
-  see `docs/design/windows-job-object-race.md`. Isolated workers are
-  not given a job of their own: they inherit the runtime's, and a
-  worker cancel uses `taskkill /T`.
+  see `docs/design/windows-job-object-race.md`. The runtime applies the
+  same discipline one level down (decision 0017): each worker and each
+  `pylair.proc` sidecar is created suspended, assigned to a job of its
+  own (nested inside the runtime's, Windows 8+) and resumed only after
+  assignment, so a cancel terminates exactly that tree — including
+  orphan grandchildren, whose dead parent links `taskkill /T` could not
+  follow. A spawn whose job setup fails still runs, and its kill falls
+  back to `taskkill /T`.
 - **POSIX:** the runtime gets its own process group and the supervisor
   kills `-pgid` — both on a forced kill and when the runtime exits on its
   own (so group members cannot outlive a dead leader). Isolated workers

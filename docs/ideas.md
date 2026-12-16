@@ -22,11 +22,17 @@ from this file — promote to a milestone or a decision doc first.
   differs; model repos only in v1).
 - Loading snapshots into inference frameworks (torch/transformers/llama.cpp)
   behind a helper API — `pylair.models` ends at a verified directory path.
-- Windows sidecar tree-kill via Job Object: `taskkill /T` walks live parent
-  links only, so a grandchild whose own parent already exited survives a
-  cancel (documented in docs/binaries.md). Assigning sidecar children to a
-  Job Object with KILL_ON_JOB_CLOSE closes the gap; POSIX killpg does not
-  have it (decision 0014 section 4).
+- Sidecar trees whose ROOT exits before the cancel are invisible to the
+  per-task registry on every platform (the registry discards exited
+  children), so their survivors leak regardless of the tree-kill
+  mechanism. Windows could close it now: per-spawn Job Objects
+  (decision 0017) track membership independent of the root's death, so
+  keeping the job in the per-task registry and terminating it on cancel
+  would cover the shape. POSIX cannot safely follow: a dead leader's
+  process-group id is recyclable, so a late killpg could hit an
+  unrelated group. Also still open on Windows: the wrap-mode launcher's
+  server-tree kill still uses `taskkill /T` — same `_winjob` treatment
+  applies there.
 - Doctor Versions: probe the Tauri pair and flag minor skew. Today
   `packages/cli/src/versions.ts` reads only the four Pylair components
   (`@pylair/client`, `@pylair/cli`, `tauri-plugin-pylair`, `pylair`), so it

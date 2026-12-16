@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from pylair import _diag, _json, _readiness
+from pylair import _diag, _json, _readiness, _winjob
 from pylair import _protocol as proto
 from pylair import proc as _proc_impl
 from pylair._devtb import format_dev_traceback as _devtb
@@ -563,7 +563,13 @@ class TaskRegistry:
                 },
             }
             if sys.platform == "win32":
-                kwargs["creationflags"] = 0  # taskkill /T handles the tree
+                # Suspended at birth, then assigned to its own Job Object
+                # and resumed (0017): the cancel path terminates exactly
+                # this tree, orphan grandchildren included - the dead-link
+                # escape taskkill /T had is closed.
+                kwargs["creationflags"] = (
+                    _winjob.CREATE_SUSPENDED if _winjob.enabled() else 0
+                )
             else:
                 kwargs["start_new_session"] = True  # own process group -> killpg
             task.worker = await asyncio.create_subprocess_exec(
@@ -574,6 +580,8 @@ class TaskRegistry:
                 fn_name,
                 **kwargs,
             )
+            if sys.platform == "win32" and _winjob.enabled():
+                _winjob.attach_job(task.worker)
             request = {"input": input, "call_id": task.call_id}
             out, _ = await task.worker.communicate(_json.dumps(request).encode())
             if task.worker.returncode != 0:
@@ -969,12 +977,16 @@ class TaskRegistry:
                 # worker's group addressable + shields it from console
                 # CTRL broadcasts (0008 §2 — Windows itself is kill-only,
                 # but a console-attached embedding would deliver
-                # CTRL_BREAK to exactly this group). taskkill /T and Job
-                # containment cover the tree for the kill path.
+                # CTRL_BREAK to exactly this group). CREATE_SUSPENDED +
+                # Job Object assignment cover the tree for the kill path
+                # (0017) — orphan grandchildren included, where taskkill
+                # /T could not follow a dead parent link.
                 kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                if _winjob.enabled():
+                    kwargs["creationflags"] |= _winjob.CREATE_SUSPENDED
             else:
                 kwargs["start_new_session"] = True  # own process group -> killpg
-            return await asyncio.create_subprocess_exec(
+            member = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-m",
                 "pylair._worker",
@@ -983,6 +995,9 @@ class TaskRegistry:
                 pool.fn_name,
                 **kwargs,
             )
+            if sys.platform == "win32" and _winjob.enabled():
+                _winjob.attach_job(member)
+            return member
         except asyncio.CancelledError:
             raise  # our cancel, not a crash — burns no crash-loop token
         except BaseException:
@@ -1310,29 +1325,35 @@ class TaskRegistry:
         if proc.returncode is not None:
             return
         if sys.platform == "win32":
-            # taskkill /T kills the whole tree - already covers
-            # grandchildren. Await it with a bound, check the exit code,
-            # fall back to proc.kill() on failure or timeout, and bound
-            # the wait for the worker to actually exit: the loop never
-            # parks on a worker that refuses to die.
-            try:
-                tk = await asyncio.create_subprocess_exec(
-                    "taskkill",
-                    "/PID",
-                    str(proc.pid),
-                    "/T",
-                    "/F",
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                rc = await asyncio.wait_for(tk.wait(), timeout=TASKKILL_TIMEOUT_S)
-            except (TimeoutError, OSError):
-                rc = -1
-            if rc != 0:
+            # The Job Object terminate kills the whole tree - every member
+            # however its parent died, orphan grandchildren included
+            # (0017). A worker without a job (degraded spawn or
+            # PYLAIR_WINJOB_DISABLE) falls back to taskkill /T with its
+            # documented dead-link limit. Either way the wait for the
+            # worker to actually exit is bounded: the loop never parks on
+            # a worker that refuses to die.
+            job = _winjob.take_job(proc)
+            if job is not None:
+                await _winjob.terminate_and_close(job, self._budget(ISOLATED_GRACE_S))
+            else:
                 try:
-                    proc.kill()
-                except (ProcessLookupError, PermissionError):
-                    pass
+                    tk = await asyncio.create_subprocess_exec(
+                        "taskkill",
+                        "/PID",
+                        str(proc.pid),
+                        "/T",
+                        "/F",
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    rc = await asyncio.wait_for(tk.wait(), timeout=TASKKILL_TIMEOUT_S)
+                except (TimeoutError, OSError):
+                    rc = -1
+                if rc != 0:
+                    try:
+                        proc.kill()
+                    except (ProcessLookupError, PermissionError):
+                        pass
             try:
                 await asyncio.wait_for(
                     proc.wait(), timeout=self._budget(ISOLATED_GRACE_S)
@@ -1340,7 +1361,7 @@ class TaskRegistry:
             except TimeoutError:
                 _log(
                     f"worker {proc.pid} did not exit within "
-                    f"{ISOLATED_GRACE_S}s of taskkill - last-resort kill"
+                    f"{ISOLATED_GRACE_S}s of the tree kill - last-resort kill"
                 )
                 try:
                     proc.kill()

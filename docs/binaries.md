@@ -203,14 +203,19 @@ code = await proc.wait()          # return code; proc.kill(), proc.pid
    grandchildren included - *before* `TASK_CANCELLED` is reported. A
    cancelled ffmpeg does not burn CPU for minutes after its caller is
    gone. POSIX uses a process-group SIGTERM, a short grace, then
-   SIGKILL; Windows uses `taskkill /T /F` with the same fallback chain
-   as the worker kill path. One Windows limit is known: `taskkill /T`
-   walks *live* parent links at the moment it runs, so a grandchild
-   whose own parent already exited is no longer linked into the tree
-   and survives the cancel. POSIX `killpg` does not have the gap - the
-   grandchild stays in the victim's process group however its parent
-   died. Closing the Windows gap needs a Job Object with
-   `KILL_ON_JOB_CLOSE`; it is tracked in [ideas.md](ideas.md).
+   SIGKILL; Windows terminates the sidecar's Job Object
+   ([decision 0017](decisions/0017-windows-tree-kill-job-objects.md)):
+   the child is created suspended, assigned to the job and only then
+   resumed, so every descendant is born inside it and dies with it -
+   including an orphan grandchild, whose dead parent link `taskkill /T`
+   could not follow. The `taskkill` chain remains as the fallback when
+   job setup is unavailable (`PYLAIR_WINJOB_DISABLE=1`, or a degraded
+   spawn), with its documented dead-link limit. POSIX `killpg` never
+   had the gap - the grandchild stays in the victim's process group
+   however its parent died. One residual is shared by both platforms:
+   a tree whose *root* exits before the cancel leaves the per-task
+   registry with the exit and is invisible to the kill (tracked in
+   [ideas.md](ideas.md)).
 2. **Normal completion does not kill.** A child of a task that finishes
    (or even fails) keeps running: servers outlive the call that starts
    them. When the app exits, the supervisor's containment reaps the

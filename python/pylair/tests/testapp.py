@@ -924,6 +924,69 @@ async def proc_tree_sleep(
     await asyncio.Event().wait()
 
 
+def _write_orphan_tree_scripts(workdir: str) -> tuple[str, str]:
+    """The orphaning three-level tree fixture as real script files, paths
+    baked in (no argv threading). root sleeps forever; middle spawns the
+    grandchild and EXITS, orphaning it - the exact shape taskkill /T
+    cannot walk, because the grandchild's only parent link is dead.
+    Pidfiles land at fixed names: ot-root.pid / ot-mid.pid / ot-gc.pid."""
+    gc_py = os.path.join(workdir, "ot_gc.py")
+    mid_py = os.path.join(workdir, "ot_mid.py")
+    root_py = os.path.join(workdir, "ot_root.py")
+    with open(gc_py, "w") as f:
+        f.write(
+            "import os, time\n"
+            f"open({os.path.join(workdir, 'ot-gc.pid')!r}, 'w').write(str(os.getpid()))\n"
+            "time.sleep(600)\n"
+        )
+    with open(mid_py, "w") as f:
+        f.write(
+            "import os, subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, {gc_py!r}])\n"
+            f"open({os.path.join(workdir, 'ot-mid.pid')!r}, 'w').write(str(os.getpid()))\n"
+            # No sleep: the middle exits here, orphaning the grandchild.
+        )
+    with open(root_py, "w") as f:
+        f.write(
+            "import os, subprocess, sys, time\n"
+            f"p = subprocess.Popen([sys.executable, {mid_py!r}])\n"
+            f"open({os.path.join(workdir, 'ot-root.pid')!r}, 'w').write(str(os.getpid()))\n"
+            # Reap the middle: an unreaped POSIX zombie still answers
+            # os.kill(pid, 0), so the death witness would read it alive
+            # forever. Reaping changes nothing about the tree shape -
+            # the grandchild's parent link is dead either way.
+            "p.wait()\n"
+            "time.sleep(600)\n"
+        )
+    return root_py, mid_py
+
+
+@expose
+async def proc_orphan_tree_sleep(workdir: str) -> None:
+    # The sidecar orphan shape: root (the spawned child) stays alive, so
+    # the cancel path has a live tree root to kill - but the grandchild's
+    # parent link is dead, which is what taskkill /T cannot cross.
+    root_py, _ = _write_orphan_tree_scripts(workdir)
+    await pylair.proc.spawn(sys.executable, root_py)
+    await asyncio.Event().wait()
+
+
+@expose(isolated=True)
+def orphan_tree_worker(workdir: str) -> str:
+    """The worker orphan shape, as arbitrary user code: plain subprocess,
+    no pylair.proc. The worker plays root - alive at cancel time - while
+    the middle exits after spawning the grandchild."""
+    import subprocess
+
+    _, mid_py = _write_orphan_tree_scripts(workdir)
+    p = subprocess.Popen([sys.executable, mid_py])
+    # Reap the middle (see _write_orphan_tree_scripts): an unreaped POSIX
+    # zombie reads as alive to os.kill(pid, 0) forever.
+    p.wait()
+    time.sleep(600)
+    return "never"
+
+
 def _write_sleeper(workdir: str) -> str:
     sleeper = os.path.join(workdir, "sleeper.py")
     with open(sleeper, "w") as f:

@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from pylair import _winjob
+
 # Grace for a sidecar tree on cancel: SIGTERM, then SIGKILL. Mirrors the
 # worker-kill budget in _tasks (ISOLATED_GRACE_S).
 KILL_GRACE_S = 3.0
@@ -138,39 +140,41 @@ async def kill_tree(
     a grandchild ignoring SIGTERM must not survive. ESRCH means the
     group is already gone; EPERM is what macOS raises on a zombie's
     group - either way the bounded reap below is still correct (the same
-    tolerance _tasks._kill_proc documents). Windows: taskkill /T /F
-    walks the parent-child chain - the documented equivalent of a Job
-    Object terminate, already proven by the worker kill path - with a
-    bounded wait and a proc.kill() fallback.
-
-    Known Windows limit: taskkill /T walks LIVE parent links at the
-    moment it runs, so a grandchild whose own parent already exited is
-    no longer linked into the tree and survives the kill. POSIX killpg
-    does not have the gap: the grandchild stays in the victim's process
-    group regardless of its parent's death. Closing the gap needs a Job
-    Object with KILL_ON_JOB_CLOSE - tracked in docs/ideas.md.
+    tolerance _tasks._kill_proc documents). Windows: the child was born
+    inside a Job Object (decision 0017), so TerminateJobObject hits every
+    descendant however its parent died - the orphan-grandchild gap
+    taskkill /T had is closed. A process without a job (degraded spawn,
+    or PYLAIR_WINJOB_DISABLE) falls back to the taskkill /T /F chain with
+    its documented dead-link limit. Both paths end in the same bounded
+    reap: the loop never parks on a process that refuses to die.
     """
     if proc.returncode is not None:
         return
     if sys.platform == "win32":
-        try:
-            tk = await asyncio.create_subprocess_exec(
-                "taskkill",
-                "/PID",
-                str(proc.pid),
-                "/T",
-                "/F",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            rc = await asyncio.wait_for(tk.wait(), timeout=TASKKILL_TIMEOUT_S)
-        except (TimeoutError, OSError):
-            rc = -1
-        if rc != 0:
+        job = _winjob.take_job(proc)
+        if job is not None:
+            # Terminate + drain + close; the close is itself the backstop
+            # kill for anything that survived to the drain deadline.
+            await _winjob.terminate_and_close(job, grace_s)
+        else:
             try:
-                proc.kill()
-            except (ProcessLookupError, PermissionError):
-                pass
+                tk = await asyncio.create_subprocess_exec(
+                    "taskkill",
+                    "/PID",
+                    str(proc.pid),
+                    "/T",
+                    "/F",
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                rc = await asyncio.wait_for(tk.wait(), timeout=TASKKILL_TIMEOUT_S)
+            except (TimeoutError, OSError):
+                rc = -1
+            if rc != 0:
+                try:
+                    proc.kill()
+                except (ProcessLookupError, PermissionError):
+                    pass
         try:
             await asyncio.wait_for(proc.wait(), timeout=grace_s)
         except TimeoutError:
@@ -338,8 +342,11 @@ async def spawn(
     exactly its tree - except inside a worker, where it must stay in the
     worker's own group: the runtime cancels worker tasks by killing the
     worker's group, and a re-parented session would escape that kill
-    (and the worker-exit group sweep). Windows needs neither - taskkill
-    /T walks the tree either way.
+    (and the worker-exit group sweep). Windows: the child is created
+    suspended, assigned to its own Job Object and only then resumed
+    (decision 0017), so the cancel path can terminate exactly its tree
+    however the descendants rearrange themselves - the orphan escape
+    taskkill /T had is closed at birth.
     """
     path = _resolve_exe(exe)
     # stdin=None means DEVNULL, never inherit: the runtime's own stdin is
@@ -354,7 +361,15 @@ async def spawn(
         "cwd": cwd,
         "env": env,
     }
-    if sys.platform != "win32" and not os.environ.get(_ENV_WORKER):
+    jobbed = sys.platform == "win32" and _winjob.enabled()
+    if jobbed:
+        kwargs["creationflags"] = _winjob.CREATE_SUSPENDED
+    elif sys.platform != "win32" and not os.environ.get(_ENV_WORKER):
         kwargs["start_new_session"] = True
     process = await asyncio.create_subprocess_exec(path, *args, **kwargs)
+    if jobbed:
+        # Assign + resume on every path; a resume failure kills the child
+        # and raises, so a spawn either yields a live contained process
+        # or fails - never a silent inert orphan.
+        _winjob.attach_job(process)
     return Proc(process, exe=path)

@@ -656,6 +656,9 @@ def test_isolated_gate_waits_before_worker_spawn(monkeypatch):
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     monkeypatch.setenv("PYLAIR_APP_MODULE", "testapp")
+    # The fake is not a real process, so the win32 job-attach must not run
+    # against it - this test exercises the readiness gate, not containment.
+    monkeypatch.setenv("PYLAIR_WINJOB_DISABLE", "1")
 
     async def go() -> None:
         sent: list[dict] = []
