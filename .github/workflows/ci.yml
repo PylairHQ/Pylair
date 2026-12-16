@@ -1055,7 +1055,7 @@ jobs:
           # AppImage is launched via AppRun, its real entry point: it sets the
           # library paths for the bundled WebKit (running the inner binary
           # directly fails to find WebKitNetworkProcess).
-          docker run --rm -e APP_BIN="$APP_BIN" -e DIAG_BUNDLES="$DIAG_BUNDLES" -v /tmp/approot:/r:ro -v /tmp/app.AppImage:/app.AppImage:ro -v /tmp/pylair-diaghome:/root ubuntu:22.04 bash -c '
+          docker run --rm -e APP_BIN="$APP_BIN" -e APP_DIR="$APP_DIR" -e DIAG_BUNDLES="$DIAG_BUNDLES" -v /tmp/approot:/r:ro -v /tmp/app.AppImage:/app.AppImage:ro -v /tmp/pylair-diaghome:/root ubuntu:22.04 bash -c '
             set -eo pipefail; export DEBIAN_FRONTEND=noninteractive
             sed -i "s|http://archive.ubuntu.com|http://azure.archive.ubuntu.com|g; s|http://security.ubuntu.com|http://azure.archive.ubuntu.com|g" /etc/apt/sources.list
             for i in 1 2 3; do apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq && break || sleep 10; done
@@ -1116,6 +1116,14 @@ jobs:
               fi
               if grep -q "\"binary-unit\":\"skipped" "$f"; then
                 echo "binary-unit skipped on a --local leg: the dynamically linked fixture must run here" >&2
+                exit 1
+              fi
+              # Reference legs ship the orphan fixture in-repo, so a skip
+              # there means the probe silently stopped running. Scaffold
+              # legs do not carry it — the skip is legitimate there and
+              # this tripwire must stay reference-only.
+              if [ "$APP_DIR" = "examples/reference-app" ] && grep -q "\"cancel-orphan-tree\":\"skipped" "$f"; then
+                echo "cancel-orphan-tree skipped on a reference leg — the fixture ships in-repo" >&2
                 exit 1
               fi
             done
@@ -1192,6 +1200,13 @@ jobs:
           fi
           if grep -q '"binary-unit":"skipped' /tmp/wst.log; then
             echo "binary-unit skipped on a --local leg: the dynamically linked fixture must run here" >&2
+            exit 1
+          fi
+          # Reference-only tripwire: the orphan fixture ships in-repo in
+          # the reference backend but is not injected into scaffold legs,
+          # so a skip is legitimate there and a regression here.
+          if [ "$APP_DIR" = "examples/reference-app" ] && grep -q '"cancel-orphan-tree":"skipped' /tmp/wst.log; then
+            echo "cancel-orphan-tree skipped on a reference leg — the fixture ships in-repo" >&2
             exit 1
           fi
           # Hidden offline support-bundle export, then validate both it and
@@ -1332,6 +1347,14 @@ jobs:
           }
           if (Select-String -Path $out -Pattern '"binary-unit":"skipped' -Quiet -ErrorAction SilentlyContinue) {
             Write-Error "binary-unit skipped on a --local leg: the dynamically linked fixture must run here"
+            exit 1
+          }
+          # Reference-only tripwire: the orphan fixture ships in-repo in
+          # the reference backend but is not injected into scaffold legs,
+          # so a skip is legitimate there and a regression here.
+          if ($env:APP_DIR -eq 'examples/reference-app' -and
+              (Select-String -Path $out -Pattern '"cancel-orphan-tree":"skipped' -Quiet -ErrorAction SilentlyContinue)) {
+            Write-Error 'cancel-orphan-tree skipped on a reference leg — the fixture ships in-repo'
             exit 1
           }
           # Hidden offline support-bundle export, then validate both it and

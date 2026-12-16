@@ -426,7 +426,16 @@ Isolated workers (`@expose(isolated=True)`) are per-call subprocesses in
 their own process group/session so exactly one task's tree can be
 killed on cancel. The group kill reaches SIGTERM-ignoring grandchildren
 but not descendants that deliberately detach (`setsid`, double-fork) —
-documented, accepted.
+documented, accepted. On Windows the worker — and every `pylair.proc`
+sidecar — is instead born inside its own per-spawn Job Object with
+`KILL_ON_JOB_CLOSE` ([decision
+0017](decisions/0017-windows-tree-kill-job-objects.md)): created
+suspended, assigned, then resumed, so no descendant starts outside the
+job and a cancel's `TerminateJobObject` reaches even grandchildren whose
+parent links are dead — the orphan shape `taskkill /T` missed.
+`CREATE_BREAKAWAY_FROM_JOB` is not permitted, so a descendant cannot
+opt out. Fallback if the job cannot be created: the `taskkill /T`
+chain, degraded and logged.
 
 ## 8. What the runtime process itself can do
 

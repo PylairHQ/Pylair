@@ -15,6 +15,7 @@ import time
 
 import pytest
 
+from conftest import pid_alive
 from pylair import _protocol as proto
 
 _LEN = struct.Struct(">I")
@@ -387,6 +388,61 @@ def test_cancel_of_sigterm_ignoring_worker_still_kills(runtime, tmp_path):
     assert elapsed < 10, "SIGKILL should follow the grace, not the 60s sleep"
     with pytest.raises(ProcessLookupError):
         os.kill(wpid, 0)
+
+
+def test_cancel_isolated_kills_orphaned_grandchild(runtime, tmp_path):
+    """The worker-tree orphan shape behind the documented Windows gap:
+    the worker stays alive at cancel time, but its middle child spawned
+    a grandchild and exited - the grandchild's only parent link is dead,
+    so taskkill /T cannot reach it. POSIX killpg has no such gap. The
+    kill completes before the terminal frame, so death is deterministic."""
+    runtime.recv()
+    runtime.send(
+        call(1, "orphan_tree_worker", task=1, input={"workdir": str(tmp_path)})
+    )
+
+    def read_pid(name: str) -> int:
+        f = tmp_path / name
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if f.exists() and f.read_text().strip():
+                return int(f.read_text().strip())
+            time.sleep(0.05)
+        raise AssertionError(f"{name} never appeared")
+
+    mid_pid = read_pid("ot-mid.pid")
+    gc_pid = read_pid("ot-gc.pid")
+    # The orphan state is the precondition: the middle must be DEAD before
+    # the cancel, or the test proves nothing about dead-link trees.
+    deadline = time.time() + 10
+    while pid_alive(mid_pid):
+        assert time.time() < deadline, "middle never exited"
+        time.sleep(0.05)
+    assert pid_alive(gc_pid)
+    try:
+        runtime.send(proto.request(2, "cancel", {"task": 1}))
+        terminal = runtime.recv_until(lambda m: m.get("id") == 1)
+        assert terminal["error"]["code"] == proto.TASK_CANCELLED
+        deadline = time.time() + 8
+        while pid_alive(gc_pid):
+            assert time.time() < deadline, (
+                f"orphan grandchild {gc_pid} survived the worker tree kill"
+            )
+            time.sleep(0.1)
+    finally:
+        # A red run leaks the orphan by definition - never leave it behind.
+        if pid_alive(gc_pid):
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/PID", str(gc_pid), "/F"],
+                    capture_output=True,
+                    check=False,
+                )
+            else:
+                try:
+                    os.kill(gc_pid, 9)
+                except OSError:
+                    pass
 
 
 @pytest.mark.skipif(

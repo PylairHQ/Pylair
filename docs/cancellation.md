@@ -45,7 +45,11 @@ at `@expose` time, not at cancel time.
   or — with `worker=warm()` — on a long-lived pool member
   that serves one call at a time (see the warm-worker note below).
 - Cancel → `terminate()` (SIGTERM/SIGKILL-equivalent), 3s grace →
-  `kill()`. Wire result: `TASK_CANCELLED` (or `WORKER_DIED` if the worker
+  `kill()`. On Windows the worker is born inside its own Job Object
+  (decision 0017) and the cancel terminates the job: every descendant
+  dies however its parent links rearranged — including orphan
+  grandchildren, the shape `taskkill /T` could not reach. Wire result:
+  `TASK_CANCELLED` (or `WORKER_DIED` if the worker
   already died on its own). A queued warm call cancelled before it
   reached a member is dropped instead — nothing was ever running to
   terminate, so the ack is plain `cancelled: true`.
@@ -203,7 +207,10 @@ at `@expose` time, not at cancel time.
 
 - No child processes outlive the host or a cancelled isolated call.
   Mechanisms (protocol §6): children exit on stdin/control-channel EOF;
-  Windows uses Job Objects (`KILL_ON_JOB_CLOSE`), POSIX uses process
+  Windows uses Job Objects (`KILL_ON_JOB_CLOSE`) at two levels — the
+  supervisor's around the runtime and a per-spawn one around each worker
+  and sidecar (decision 0017), so a cancel terminates exactly that tree
+  including orphan grandchildren — POSIX uses process
   groups (+`PR_SET_PDEATHSIG` on Linux).
 - No `asyncio.Task` objects leak after cancel (runtime-side assertion
   via task accounting).

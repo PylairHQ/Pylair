@@ -19,7 +19,7 @@ import time
 import pytest
 
 import pylair._expose as _ex
-from conftest import Runtime
+from conftest import Runtime, pid_alive
 from pylair import _protocol as proto
 from pylair import _readiness
 from pylair._expose import expose, exposed_functions
@@ -706,6 +706,55 @@ def test_warm_cancel_kills_and_respawns(runtime, tmp_path):
     )
     assert runtime.recv()["result"] == "slept"
     assert _wait_pidfile(p3) != pid_a, "cancel-killed worker was reused"
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="the kill-only warm cancel is Windows semantics; POSIX interrupts first and the member survives",
+)
+def test_warm_cancel_kills_orphaned_grandchild(runtime, tmp_path):
+    """The warm-pool spawn path has distinct creation flags and its own
+    attach integration (CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED in
+    _spawn_warm, decision 0017) — coverage the isolated-worker orphan
+    test cannot give it: a regression that drops the attach from
+    _spawn_warm is invisible without this shape. On Windows a running
+    warm cancel is kill-only, so the member is terminated and its tree —
+    orphan grandchild included, its parent link already dead — must die
+    through the job terminate before the terminal frame."""
+    runtime.recv()
+    runtime.send(call(1, "orphan_tree_warm", task=1, input={"workdir": str(tmp_path)}))
+    mid_pid = _wait_pidfile(tmp_path / "ot-mid.pid")
+    gc_pid = _wait_pidfile(tmp_path / "ot-gc.pid")
+    # The orphan state is the precondition: the middle must be DEAD before
+    # the cancel, or the test proves nothing about dead-link trees.
+    deadline = time.time() + 10
+    while pid_alive(mid_pid):
+        assert time.time() < deadline, "middle never exited"
+        time.sleep(0.05)
+    assert pid_alive(gc_pid)
+    try:
+        runtime.send(cancel(9, 1))
+        msgs = _collect(runtime, {1, 9})
+        assert msgs[9]["result"] == {"cancelled": True, "status": "terminated"}, (
+            f"Windows warm cancel is kill-only, got {msgs[9]['result']}"
+        )
+        assert msgs[1]["error"]["code"] == proto.TASK_CANCELLED
+        # The tree kill completed before the terminal frame, so the death
+        # is deterministic — only kernel scheduling latency is absorbed.
+        deadline = time.time() + 8
+        while pid_alive(gc_pid):
+            assert time.time() < deadline, (
+                f"orphan grandchild {gc_pid} survived the warm worker tree kill"
+            )
+            time.sleep(0.1)
+    finally:
+        # A red run leaks the orphan by definition - never leave it behind.
+        if pid_alive(gc_pid):
+            subprocess.run(
+                ["taskkill", "/PID", str(gc_pid), "/F"],
+                capture_output=True,
+                check=False,
+            )
 
 
 def test_warm_queued_cancel_never_runs(runtime):

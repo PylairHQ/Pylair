@@ -313,9 +313,14 @@ Errors from Python explain themselves (docs/protocol-v1.md §8):
   (see docs/cancellation.md).
 - **Process-tree kills have platform-shaped gaps.** On POSIX, a
   descendant that deliberately detaches (`setsid`, a new process group)
-  escapes process-group kills. On Windows, `taskkill /T` follows live
-  parent links, so a grandchild whose own parent already exited can
-  escape a cancellation tree kill.
+  escapes process-group kills. On Windows, workers and sidecars are
+  born inside per-spawn Job Objects, so a cancellation tree kill covers
+  even a grandchild whose own parent already exited
+  (`docs/decisions/0017-windows-tree-kill-job-objects.md`); the residual
+  there is the degraded fallback — if job setup is unavailable the kill
+  uses `taskkill /T`, which follows only live parent links. Both
+  platforms share one registry-shaped gap: a tree whose root exits
+  before the cancel is invisible to the per-task registry.
 - **Ints beyond ±2^53 need `pylair.BigInt`.** Plain `int` results past
   the JS safe range fail the call with a clear error; annotate or
   return `pylair.BigInt` for exact big integers — they cross as
