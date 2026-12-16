@@ -83,12 +83,18 @@ The pieces and why:
   does not accumulate kernel objects. Runtime exit closes everything —
   the same containment the supervisor's outer job already guaranteed,
   now doubled.
-- **Handle ownership is taken, not shared.** A job is terminated and
-  closed at most once: the kill paths detach the handle from the
-  process object (`take_job`) before terminating, so a racing cancel or
-  pool teardown falls to the `taskkill` fallback instead of
+- **Handle ownership is taken, not shared — by everyone.** A job is
+  terminated and closed at most once: the kill paths detach the handle
+  from the process object (`take_job`) before terminating, so a racing
+  cancel or pool teardown falls to the `taskkill` fallback instead of
   double-closing a handle whose value the kernel may already have
-  recycled. The reaper never touches a job a kill path owns.
+  recycled. The reaper participates in the same protocol: it tracks a
+  weak reference to each job's owning process and clears the owner's
+  attribute before closing, because the drain window is real — a
+  process can be dead at OS level (job empty at once: membership ends
+  at termination, not object destruction) while asyncio has not yet
+  run the exit callback, so a kill path that passes the returncode
+  check in that window must find nothing to take.
 
 ## Evidence
 

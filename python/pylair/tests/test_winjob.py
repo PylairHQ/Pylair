@@ -168,6 +168,50 @@ def test_live_tree_handle_stays_open():
 
 
 @win32_only
+def test_reaped_empty_job_detaches_owner_handle():
+    """The reaper participates in the ownership protocol: when it closes
+    an empty job, the owning process's `_pylair_job` must be cleared
+    BEFORE the close - otherwise a cancel/teardown running after the
+    reaper pass but before the process-exit callback reads the stale
+    integer and closes it a second time, and the kernel recycles handle
+    values. The window is real without any threads: the child is dead at
+    OS level while asyncio has not yet run the exit callback."""
+
+    async def go():
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "pass", creationflags=CREATE_SUSPENDED
+        )
+        assert _winjob.attach_job(proc) is True
+        job = proc._pylair_job
+        # Busy-poll kernel-level drain without yielding: the loop cannot
+        # run the process-exit callback while this continuation is busy,
+        # so returncode stays None - exactly the interleaving the bug
+        # needed. The poll must be the job count, not the child's death:
+        # a venv python.exe is a launcher whose real interpreter child
+        # exits moments apart, so pid death alone can catch the job
+        # mid-drain (count 2 -> 1 -> 0 here).
+        deadline = time.time() + 10
+        while time.time() < deadline and _winjob.process_count(job) != 0:
+            time.sleep(0.02)  # noqa: ASYNC251 - blocking the loop IS the mechanism under test
+        assert _winjob.process_count(job) == 0, "the job must be empty at kernel level"
+        assert proc.returncode is None, (
+            "asyncio observed the exit - the test lost its window and proves nothing"
+        )
+        # One synchronous reaper pass, as the once-a-second task runs it.
+        _winjob._reap_pass()
+        assert job not in _winjob._tracked
+        return proc
+
+    proc = asyncio.run(go())
+    assert proc._pylair_job is None, (
+        "reaper closed the job but left the stale handle value"
+    )
+    assert _winjob.take_job(proc) is None, (
+        "a racing kill path must fall back, never close a recycled handle value"
+    )
+
+
+@win32_only
 def test_attach_failure_create_still_resumes(monkeypatch):
     """Degradation must never leave the inert suspended orphan the design
     doc warns about: even when job creation fails, the child is resumed

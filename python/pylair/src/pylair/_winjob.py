@@ -52,6 +52,7 @@ import asyncio
 import ctypes
 import os
 import sys
+import weakref
 
 CREATE_SUSPENDED = 0x0000004
 
@@ -293,22 +294,24 @@ def process_count(job: int) -> int:
 
 # ---- handle bookkeeping: the empty-job reaper ------------------------------
 
-# Open job handles this process holds. A handle must stay open for as
-# long as anything inside the job runs - closing it is a kill - and
-# must close once the job drains or the handles accumulate forever.
-# The kill paths close their own jobs; the reaper is for everyone else:
-# the exited batch child, the server tree that outlived its task and
-# later died on its own.
-_tracked: set[int] = set()
+# Open job handles this process holds, mapped to a weak reference to the
+# owning process object. A handle must stay open for as long as anything
+# inside the job runs - closing it is a kill - and must close once the
+# job drains or the handles accumulate forever. The kill paths close
+# their own jobs; the reaper is for everyone else: the exited batch
+# child, the server tree that outlived its task and later died on its
+# own. The owner reference exists so a closing pass can participate in
+# the exact-once ownership protocol take_job implements (see _reap_pass).
+_tracked: dict[int, weakref.ref[asyncio.subprocess.Process]] = {}
 _reaper_task: asyncio.Task | None = None
 
 
-def track(job: int) -> None:
+def track(job: int, process: asyncio.subprocess.Process) -> None:
     """Register a live job handle and lazily start the reaper. Tracking
     is idempotent; untracking a job the kill path already closed is a
     no-op by design."""
     global _reaper_task
-    _tracked.add(job)
+    _tracked[job] = weakref.ref(process)
     if _reaper_task is None or _reaper_task.done():
         try:
             loop = asyncio.get_running_loop()
@@ -318,25 +321,41 @@ def track(job: int) -> None:
 
 
 def untrack(job: int) -> None:
-    _tracked.discard(job)
+    _tracked.pop(job, None)
+
+
+def _reap_pass() -> None:
+    """One scan over the tracked jobs, closing the empty ones. Deliberately
+    synchronous end to end: a kill path untracks before it closes, so a
+    reaper pass that never awaits can never close a handle a kill path
+    already closed (handle values are recycled by the kernel - a double
+    close is a close of the WRONG object). Keep awaits out of the body.
+
+    The close participates in the exact-once ownership protocol: the
+    owner's `_pylair_job` is detached BEFORE CloseHandle, so a kill path
+    that runs after this pass - its process dead at OS level but the
+    exit callback not yet observed, so the returncode check lets it
+    through - reads None from take_job and takes the harmless fallback
+    instead of closing a recycled handle value. An owner already
+    garbage-collected cannot reach the attribute, so closing without
+    detaching is safe."""
+    for job, owner_ref in list(_tracked.items()):
+        try:
+            empty = process_count(job) == 0
+        except OSError:
+            empty = True  # an answerable handle is the only kind worth keeping
+        if empty:
+            owner = owner_ref()
+            if owner is not None and getattr(owner, "_pylair_job", None) == job:
+                owner._pylair_job = None  # type: ignore[attr-defined]
+            del _tracked[job]
+            _k32.CloseHandle(job)
 
 
 async def _reap_loop() -> None:
     while True:
         await asyncio.sleep(_REAPER_INTERVAL_S)
-        # The loop body is deliberately synchronous end to end: a kill
-        # path untracks before it closes, so a reaper pass that never
-        # awaits can never close a handle a kill path already closed
-        # (handle values are recycled by the kernel - a double close is
-        # a close of the WRONG object). Keep awaits out of the body.
-        for job in list(_tracked):
-            try:
-                empty = process_count(job) == 0
-            except OSError:
-                empty = True  # an answerable handle is the only kind worth keeping
-            if empty:
-                _tracked.discard(job)
-                _k32.CloseHandle(job)
+        _reap_pass()
 
 
 # ---- the spawn-time integration --------------------------------------------
@@ -388,7 +407,7 @@ def attach_job(process: asyncio.subprocess.Process) -> bool:
         return False
     assert job is not None
     process._pylair_job = job  # type: ignore[attr-defined]
-    track(job)
+    track(job, process)
     return True
 
 
